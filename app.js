@@ -974,6 +974,24 @@ function reportData() {
     keluar: state.txns.filter((x) => x.type === "keluar"),
   };
 }
+/* Baris jabatan di blok Mengetahui. Bawaan Darussalam persis dua
+   baris atas permintaan Ervina; sekolah lain memakai nama sekolah
+   dari pengaturan, dipenggal rapi per kata bila terlalu panjang. */
+function principalTitleLines(school) {
+  const s = String(school || "").trim().replace(/\s+/g, " ");
+  if (!s) return ["Kepala Satuan"];
+  if (s.toLowerCase() === "smp islam darussalam palangka raya")
+    return ["Kepala Satuan SMP Islam Darussalam", "Palangka Raya"];
+  const words = `Kepala Satuan ${s}`.split(" ");
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (line && (line + " " + w).length > 42) { lines.push(line); line = w; }
+    else line = line ? line + " " + w : w;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 function qtyPrice(t) {
   let q = t.quantity != null ? Number(t.quantity) : null;
   let p = t.unit_price != null ? Number(t.unit_price) : null;
@@ -1081,7 +1099,7 @@ function reportHtml(imgSrc) {
         <div>Bendahara Panitia<div class="space"></div>${signName(d.treasurer)}</div>
       </div>
       <div class="sign-principal">
-        <div>Mengetahui,<br>Kepala Sekolah${d.school ? " " + esc(d.school) : ""}
+        <div>Mengetahui,<br>${principalTitleLines(d.school).map(esc).join("<br>")}
           <div class="space"></div>${signName(d.principal)}</div>
       </div>
     </div>
@@ -1490,8 +1508,9 @@ async function buildWordDocument(D, imgs) {
         center(run("Mengetahui,", { size: 24 }),
           { spacing: { before: 300, after: 0 },
             keepNext: true, keepLines: true }),
-        center(run("Kepala Sekolah" + (d.school ? " " + d.school : ""),
-          { size: 24 }), { keepNext: true, keepLines: true }),
+        ...principalTitleLines(d.school).map((line) =>
+          center(run(line, { size: 24 }),
+            { keepNext: true, keepLines: true })),
         center(run(d.principal || DOTS, { bold: true, size: 24 }),
           { spacing: { before: 900, after: 0 }, keepLines: true }),
       ], { columnSpan: 2 })],
@@ -1613,7 +1632,7 @@ async function downloadWord() {
 }
 
 /* Jaga blok tanda tangan (kota+tanggal, Ketua, Bendahara, Mengetahui,
-   Kepala Sekolah + nama) tidak terputus antarhalaman PDF dan tidak ada
+   Kepala Satuan + nama) tidak terputus antarhalaman PDF dan tidak ada
    nama yang sendirian di halaman berikutnya. Klon selebar 794px dipetakan
    ke A4 (210x297mm), jadi satu halaman setinggi 794*297/210 px di klon.
    Bila blok melewati batas halaman: ruang tanda tangan dipadatkan dulu
@@ -1823,7 +1842,8 @@ function downloadExcel() {
   rows.push([d.chair || DOTS, "", "", d.treasurer || DOTS]);
   rows.push([]);
   rows.push(["", "", "Mengetahui,"]);
-  rows.push(["", "", "Kepala Sekolah" + (d.school ? " " + d.school : "")]);
+  for (const line of principalTitleLines(d.school))
+    rows.push(["", "", line]);
   rows.push([], [], []);
   rows.push(["", "", d.principal || DOTS]);
 

@@ -34,7 +34,8 @@ bisa melihat.
 - **Laporan unduh PDF / Word / Excel** — kop surat berlogo, judul rincian
   pengeluaran kegiatan, tabel uang masuk dan pengeluaran
   (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, blok tanda tangan ketua panitia, bendahara, dan
-  "Mengetahui, Kepala Sekolah" yang dijaga utuh tidak terputus antarhalaman,
+  "Mengetahui, Kepala Satuan SMP Islam Darussalam / Palangka Raya"
+  yang dijaga utuh tidak terputus antarhalaman,
   lalu lampiran foto barang dan struk
   berurutan bernomor mulai halaman baru (di PDF/Word; Excel berisi tabel dan tanda tangannya).
   Word diunduh sebagai file **.docx asli** (pustaka
