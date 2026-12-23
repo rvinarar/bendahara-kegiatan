@@ -346,8 +346,6 @@ const DEFAULT_LOGO_SRC =
 const DEFAULT_LOGO_KEY = "__logo_bawaan_darussalam__";
 const logoKey = (ev) => (ev && ev.logo_path) || DEFAULT_LOGO_KEY;
 
-const CATEGORIES = ["Dana kegiatan","Sponsor","Donasi","Iuran peserta","Konsumsi","Transport",
-  "ATK","Dekorasi","Dokumentasi","Sewa tempat","Perlengkapan","Hadiah","Lainnya"];
 const state = {
   user: null, profile: null, memberships: [], event: null, role: null,
   txns: [], members: [], invites: [], audit: [], photoUrls: {}, logoUrl: "",
@@ -690,13 +688,12 @@ function renderSummary() {
 
 function txnTable(list, withActions) {
   return `<table><thead><tr>
-      <th>Tanggal</th><th>Keterangan</th><th class="hide-sm">Kategori</th>
+      <th>Tanggal</th><th>Keterangan</th>
       <th class="num">Nominal</th><th>Bukti</th>${withActions && canEdit() ? "<th></th>" : ""}
     </tr></thead><tbody>
     ${list.map((t) => `<tr>
       <td style="white-space:nowrap">${fmtDate(t.txn_date)}</td>
       <td>${esc(t.description)}${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}</td>
-      <td class="hide-sm">${esc(t.category)}</td>
       <td class="num ${t.type === "masuk" ? "amount-in" : "amount-out"}">
         ${t.type === "masuk" ? "+" : "−"}${rp(t.amount)}</td>
       <td>${thumbs(t)}</td>
@@ -725,14 +722,14 @@ function renderTxns() {
   const q = state.filterText.toLowerCase();
   const list = state.txns.filter((t) =>
     (state.filterType === "semua" || t.type === state.filterType) &&
-    (!q || (t.description + " " + t.category + " " + t.note).toLowerCase().includes(q)));
+    (!q || (t.description + " " + (t.note || "")).toLowerCase().includes(q)));
   document.getElementById("tab-body").innerHTML = `
     <div class="row no-print" style="margin:10px 0">
       <select id="f-type" class="narrow" style="width:auto">
         ${[["semua","Semua"],["masuk","Uang masuk"],["keluar","Uang keluar"]]
           .map(([v, l]) => `<option value="${v}" ${state.filterType === v ? "selected" : ""}>${l}</option>`).join("")}
       </select>
-      <input id="f-text" placeholder="Cari keterangan / kategori…" value="${esc(state.filterText)}">
+      <input id="f-text" placeholder="Cari keterangan…" value="${esc(state.filterText)}">
       ${canEdit() ? `<button class="btn narrow" id="add-in">+ Masuk</button>
                      <button class="btn narrow" id="add-out">+ Keluar</button>` : ""}
       <button class="btn-soft narrow" id="csv">Unduh CSV</button>
@@ -758,9 +755,9 @@ function renderTxns() {
 }
 
 function downloadCsv() {
-  const rows = [["Tanggal","Jenis","Keterangan","Kategori","Jumlah","Harga satuan","Nominal","Catatan","Ada foto struk","Ada foto barang"]];
+  const rows = [["Tanggal","Jenis","Keterangan","Jumlah","Harga satuan","Nominal","Catatan","Ada foto struk","Ada foto barang"]];
   for (const t of [...state.txns].reverse())
-    rows.push([t.txn_date, t.type, t.description, t.category,
+    rows.push([t.txn_date, t.type, t.description,
       t.quantity ?? "", t.unit_price ?? "", Number(t.amount),
       t.note, t.receipt_path ? "ya" : "tidak", t.item_photo_path ? "ya" : "tidak"]);
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -784,14 +781,9 @@ function txnDialog(txn, presetType) {
       <label>Keterangan</label>
       <input name="description" required value="${esc(txn?.description || "")}"
         placeholder="${keluar ? "Contoh: Beli ATK dan kertas HVS" : "Contoh: Dana kegiatan dari sekolah"}">
-      <div class="row">
-        <div><label>Kategori</label>
-          <input name="category" list="cat-list" required value="${esc(txn?.category || (keluar ? "Konsumsi" : "Dana kegiatan"))}">
-          <datalist id="cat-list">${CATEGORIES.map((c) => `<option value="${c}">`).join("")}</datalist></div>
-        <div><label>Nominal (Rp)</label>
-          <input name="amount" type="number" min="1" step="1" required
-            value="${txn ? Number(txn.amount) : ""}" placeholder="Contoh: 250000"></div>
-      </div>
+      <label>Nominal (Rp)</label>
+      <input name="amount" type="number" min="1" step="1" required
+        value="${txn ? Number(txn.amount) : ""}" placeholder="Contoh: 250000">
       ${keluar ? `<div class="row">
         <div><label>Jumlah (boleh kosong)</label>
           <input name="quantity" type="number" min="0" step="any"
@@ -841,7 +833,7 @@ function txnDialog(txn, presetType) {
       const payload = {
         event_id: state.event.id, type,
         txn_date: f.get("date"), description: f.get("description").trim(),
-        category: f.get("category").trim() || "Lainnya",
+        category: "",
         amount: Number(f.get("amount")), note: f.get("note").trim(),
         quantity: f.get("quantity") ? Number(f.get("quantity")) : null,
         unit_price: f.get("unit_price") ? Number(f.get("unit_price")) : null,
@@ -1007,8 +999,6 @@ function keluarTable(list) {
 function reportHtml(imgSrc) {
   const d = reportData();
   const t = totals();
-  const byCat = {};
-  for (const x of d.keluar) byCat[x.category] = (byCat[x.category] || 0) + Number(x.amount);
   const withPhotos = state.txns.filter((x) => x.receipt_path || x.item_photo_path);
   let lampNo = 0;
   const lampiran = withPhotos.map((x) => {
@@ -1040,10 +1030,6 @@ function reportHtml(imgSrc) {
       <tr><td>Total uang keluar</td><td class="num">${rp(t.keluar)}</td></tr>
       <tr class="total"><td>Saldo akhir</td><td class="num">${rp(t.saldo)}</td></tr>
     </tbody></table>
-    ${Object.keys(byCat).length ? `<h3>Pengeluaran per kategori</h3>
-    <table class="report-table"><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1])
-      .map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num">${rp(v)}</td></tr>`).join("")}
-    </tbody></table>` : ""}
     <div class="sign-date">${d.city ? esc(d.city) + ", " : ""}${fmtDate(today())}</div>
     <div class="sign">
       <div>Ketua Panitia<div class="space"></div>${signName(d.chair)}</div>

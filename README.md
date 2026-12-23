@@ -15,7 +15,7 @@ bisa melihat.
 
 - **Per kegiatan** — buat kegiatan, undang anggota panitia dengan kode sekali
   pakai (berlaku 7 hari), peran bendahara (bisa ubah) dan ketua (lihat saja).
-- **Uang masuk / keluar** — tanggal, keterangan, kategori, nominal, catatan;
+- **Uang masuk / keluar** — tanggal, keterangan, nominal, catatan;
   total dan saldo kegiatan terhitung otomatis; peringatan pengeluaran yang
   belum ada foto struknya.
 - **Lampiran foto per transaksi** — foto struk/resi dan foto barang, otomatis
@@ -31,8 +31,7 @@ bisa melihat.
   dan bendahara. Hanya bendahara yang bisa mengubah.
 - **Laporan unduh PDF / Word / Excel** — kop surat berlogo, judul rincian
   pengeluaran kegiatan, tabel uang masuk dan pengeluaran
-  (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, pengeluaran
-  per kategori, blok tanda tangan ketua panitia, bendahara, dan
+  (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, blok tanda tangan ketua panitia, bendahara, dan
   "Mengetahui, Kepala Sekolah", lalu lampiran foto barang dan struk
   berurutan bernomor (di PDF/Word; Excel berisi tabel dan tanda tangannya).
 - **Ekspor CSV**, pencarian/filter transaksi, jejak perubahan otomatis.
