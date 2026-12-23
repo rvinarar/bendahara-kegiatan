@@ -18,7 +18,9 @@ bisa melihat.
 - **Uang masuk / keluar** — tanggal, keterangan, nominal, catatan;
   total dan saldo kegiatan terhitung otomatis; peringatan pengeluaran yang
   belum ada foto struknya.
-- **Lampiran foto per transaksi** — foto struk/resi dan foto barang, otomatis
+- **Lampiran foto per transaksi** — foto struk/resi dan foto barang bisa
+  diambil langsung dengan **kamera HP** (tombol 📷 Ambil foto) atau dipilih
+  dari galeri, otomatis
   diperkecil di browser (maks ±1280px) agar hemat kuota, disimpan di bucket
   privat dan ditampilkan lewat tautan bertanda tangan (signed URL).
 - **Pengaturan laporan per kegiatan** — kop surat bawaan SMP Islam
