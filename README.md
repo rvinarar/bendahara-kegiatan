@@ -21,9 +21,16 @@ bisa melihat.
 - **Lampiran foto per transaksi** — foto struk/resi dan foto barang, otomatis
   diperkecil di browser (maks ±1280px) agar hemat kuota, disimpan di bucket
   privat dan ditampilkan lewat tautan bertanda tangan (signed URL).
-- **Laporan siap cetak / PDF** — rincian uang masuk dan keluar, ringkasan
-  saldo, pengeluaran per kategori, kolom tanda tangan ketua dan bendahara,
-  lalu halaman lampiran foto barang dan struk berurutan bernomor.
+- **Pengaturan laporan per kegiatan** — kop surat (nama yayasan, sekolah,
+  NPSN, alamat, telepon/email) plus **logo kop** yang bisa diupload/diganti/
+  dihapus, nama ketua panitia, kepala sekolah, bendahara, dan kota tanda
+  tangan. Hanya bendahara yang bisa mengubah.
+- **Laporan unduh PDF / Word / Excel** — kop surat berlogo, judul rincian
+  pengeluaran kegiatan, tabel uang masuk dan pengeluaran
+  (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, pengeluaran
+  per kategori, blok tanda tangan ketua panitia, bendahara, dan
+  "Mengetahui, Kepala Sekolah", lalu lampiran foto barang dan struk
+  berurutan bernomor (di PDF/Word; Excel berisi tabel dan tanda tangannya).
 - **Ekspor CSV**, pencarian/filter transaksi, jejak perubahan otomatis.
 
 ## Cara memasang (pemilik aplikasi)
@@ -42,7 +49,12 @@ bisa melihat.
 4. **Isi `config.js`** dengan Project URL dan anon/publishable key proyek
    Supabase tersebut (sama persis dengan aplikasi bendahara sekolah), lalu
    unggah ulang.
-5. Bila perlu, tambahkan alamat Pages aplikasi ini ke Supabase
+5. Instalasi lama yang sudah menjalankan skema di atas sebelum fitur
+   pengaturan laporan ada: jalankan sekali
+   [`supabase/tambah-pengaturan-laporan.sql`](supabase/tambah-pengaturan-laporan.sql)
+   di SQL Editor yang sama (hanya menambah kolom kop/tanda tangan/logo dan
+   jumlah/harga satuan, data tidak berubah).
+6. Bila perlu, tambahkan alamat Pages aplikasi ini ke Supabase
    Authentication → URL Configuration → Redirect URLs, agar tautan konfirmasi
    email pendaftaran mengarah ke aplikasi yang benar.
 

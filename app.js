@@ -16,7 +16,7 @@ const CATEGORIES = ["Dana kegiatan","Sponsor","Donasi","Iuran peserta","Konsumsi
   "ATK","Dekorasi","Dokumentasi","Sewa tempat","Perlengkapan","Hadiah","Lainnya"];
 const state = {
   user: null, profile: null, memberships: [], event: null, role: null,
-  txns: [], members: [], invites: [], audit: [], photoUrls: {},
+  txns: [], members: [], invites: [], audit: [], photoUrls: {}, logoUrl: "",
   tab: "ringkasan", authMode: "masuk", busy: false,
   filterType: "semua", filterText: "",
 };
@@ -240,12 +240,41 @@ async function refreshPhotoUrls() {
     if (t.receipt_path) paths.push(t.receipt_path);
     if (t.item_photo_path) paths.push(t.item_photo_path);
   }
+  if (state.event?.logo_path) paths.push(state.event.logo_path);
   state.photoUrls = {};
+  state.logoUrl = "";
   if (!paths.length) return;
   const { data, error } = await sb.storage.from(BUCKET)
     .createSignedUrls(paths, 60 * 60);
   if (error) { console.error(error); return; }
   for (const row of data || []) if (row.signedUrl) state.photoUrls[row.path] = row.signedUrl;
+  if (state.event?.logo_path) state.logoUrl = state.photoUrls[state.event.logo_path] || "";
+}
+
+/* Logo kop: perkecil maks 512px, format dipertahankan agar
+   PNG transparan tidak rusak jadi JPEG. */
+async function resizeLogo(file) {
+  const bmp = await createImageBitmap(file);
+  const max = 512;
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bmp.width * scale));
+  canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const type = file.type === "image/png" ? "image/png"
+    : file.type === "image/webp" ? "image/webp" : "image/jpeg";
+  const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
+  const blob = await new Promise((resolve) =>
+    canvas.toBlob(resolve, type, type === "image/png" ? undefined : 0.92));
+  return { blob, type, ext };
+}
+async function uploadLogo(file) {
+  const { blob, type, ext } = await resizeLogo(file);
+  const path = `${state.event.id}/logo/logo-${Date.now()}.${ext}`;
+  const { error } = await sb.storage.from(BUCKET)
+    .upload(path, blob, { contentType: type, upsert: false });
+  if (error) throw error;
+  return path;
 }
 function thumbs(t) {
   const parts = [];
@@ -312,7 +341,9 @@ function renderSummary() {
         <li>Setiap belanja, catat <strong>uang keluar</strong> lalu upload
             <strong>foto struk/resi</strong> dan <strong>foto barangnya</strong>.</li>
         <li>Undang ketua panitia dari menu <strong>Tim</strong> agar bisa memantau.</li>
-        <li>Di akhir kegiatan, buka menu <strong>Laporan</strong> lalu cetak / simpan PDF —
+        <li>Di menu <strong>Laporan</strong>, isi <strong>Pengaturan laporan</strong>
+            (kop surat, logo, nama ketua panitia dan kepala sekolah), lalu unduh
+            laporannya sebagai <strong>PDF, Word, atau Excel</strong> —
             rincian dan lampiran fotonya sudah tersusun.</li>
       </ol>
     </div>`;
@@ -393,9 +424,10 @@ function renderTxns() {
 }
 
 function downloadCsv() {
-  const rows = [["Tanggal","Jenis","Keterangan","Kategori","Nominal","Catatan","Ada foto struk","Ada foto barang"]];
+  const rows = [["Tanggal","Jenis","Keterangan","Kategori","Jumlah","Harga satuan","Nominal","Catatan","Ada foto struk","Ada foto barang"]];
   for (const t of [...state.txns].reverse())
-    rows.push([t.txn_date, t.type, t.description, t.category, Number(t.amount),
+    rows.push([t.txn_date, t.type, t.description, t.category,
+      t.quantity ?? "", t.unit_price ?? "", Number(t.amount),
       t.note, t.receipt_path ? "ya" : "tidak", t.item_photo_path ? "ya" : "tidak"]);
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
   const a = document.createElement("a");
@@ -426,6 +458,16 @@ function txnDialog(txn, presetType) {
           <input name="amount" type="number" min="1" step="1" required
             value="${txn ? Number(txn.amount) : ""}" placeholder="Contoh: 250000"></div>
       </div>
+      ${keluar ? `<div class="row">
+        <div><label>Jumlah (boleh kosong)</label>
+          <input name="quantity" type="number" min="0" step="any"
+            value="${txn?.quantity != null ? Number(txn.quantity) : ""}" placeholder="Contoh: 5"></div>
+        <div><label>Harga satuan (Rp, boleh kosong)</label>
+          <input name="unit_price" type="number" min="0" step="1"
+            value="${txn?.unit_price != null ? Number(txn.unit_price) : ""}" placeholder="Contoh: 50000"></div>
+      </div>
+      <p class="muted small">Bila jumlah dan harga satuan diisi, nominal terhitung otomatis
+      dan keduanya tampil di tabel rincian laporan.</p>` : ""}
       <label>Catatan (boleh kosong)</label>
       <input name="note" value="${esc(txn?.note || "")}" placeholder="Contoh: untuk 50 peserta">
       <label>Foto struk / resi ${keluar ? "" : "(bila ada)"}</label>
@@ -447,6 +489,15 @@ function txnDialog(txn, presetType) {
     </form>`;
   dlg.showModal();
   document.getElementById("cancel").onclick = () => dlg.close();
+  const qtyEl = dlg.querySelector('[name="quantity"]');
+  const priceEl = dlg.querySelector('[name="unit_price"]');
+  const amountEl = dlg.querySelector('[name="amount"]');
+  const autoAmount = () => {
+    const q = Number(qtyEl?.value), p = Number(priceEl?.value);
+    if (q > 0 && p > 0) amountEl.value = Math.round(q * p);
+  };
+  if (qtyEl) qtyEl.oninput = autoAmount;
+  if (priceEl) priceEl.oninput = autoAmount;
   document.getElementById("txn-form").onsubmit = async (ev) => {
     ev.preventDefault();
     const f = new FormData(ev.target);
@@ -458,20 +509,26 @@ function txnDialog(txn, presetType) {
         txn_date: f.get("date"), description: f.get("description").trim(),
         category: f.get("category").trim() || "Lainnya",
         amount: Number(f.get("amount")), note: f.get("note").trim(),
+        quantity: f.get("quantity") ? Number(f.get("quantity")) : null,
+        unit_price: f.get("unit_price") ? Number(f.get("unit_price")) : null,
         updated_at: new Date().toISOString(),
       };
       let row = txn;
-      if (txn) {
-        const { data, error } = await sb.from("kegiatan_transactions")
-          .update(payload).eq("id", txn.id).select().single();
-        if (error) throw error;
-        row = data;
-      } else {
-        const { data, error } = await sb.from("kegiatan_transactions")
-          .insert({ ...payload, created_by: state.user.id }).select().single();
-        if (error) throw error;
-        row = data;
+      const saveTxn = async (body) => txn
+        ? sb.from("kegiatan_transactions").update(body).eq("id", txn.id).select().single()
+        : sb.from("kegiatan_transactions")
+            .insert({ ...body, created_by: state.user.id }).select().single();
+      let saved = await saveTxn(payload);
+      if (saved.error && /quantity|unit_price/.test(saved.error.message || "")) {
+        // SQL tambahan pengaturan laporan belum dijalankan: simpan tanpa
+        // jumlah/harga satuan agar transaksi tidak hilang.
+        const { quantity, unit_price, ...rest } = payload;
+        saved = await saveTxn(rest);
+        if (!saved.error) toast("Tersimpan. Jumlah/harga satuan belum bisa disimpan — " +
+          "jalankan supabase/tambah-pengaturan-laporan.sql di Supabase.");
       }
+      if (saved.error) throw saved.error;
+      row = saved.data;
       const patch = {};
       const removePaths = [];
       for (const [field, kind, delName] of [
@@ -502,83 +559,414 @@ function txnDialog(txn, presetType) {
   };
 }
 
-/* ---------------- Laporan siap cetak ---------------- */
-function reportTable(list, title) {
+/* ---------------- Laporan: kop surat, rincian, tanda tangan ---------------- */
+const DOTS = "………………………………";
+function reportData() {
+  const ev = state.event;
+  const bendahara = state.members.find((m) => m.role === "bendahara");
+  const ketua = state.members.find((m) => m.role === "ketua");
+  const year = (ev.event_date || state.txns[0]?.txn_date || today()).slice(0, 4);
+  return {
+    ev, year,
+    org: (ev.org_name || "").trim(),
+    school: (ev.school_name || "").trim(),
+    npsn: (ev.npsn || "").trim(),
+    address: (ev.address || "").trim(),
+    contact: (ev.contact || "").trim(),
+    chair: (ev.chair_name || "").trim() || ketua?.display_name || "",
+    principal: (ev.principal_name || "").trim(),
+    treasurer: (ev.treasurer_name || "").trim() || bendahara?.display_name || "",
+    city: (ev.city || "").trim(),
+    masuk: state.txns.filter((x) => x.type === "masuk"),
+    keluar: state.txns.filter((x) => x.type === "keluar"),
+  };
+}
+function qtyPrice(t) {
+  let q = t.quantity != null ? Number(t.quantity) : null;
+  let p = t.unit_price != null ? Number(t.unit_price) : null;
+  if (q > 0 && !(p > 0)) p = Number(t.amount) / q;
+  if (p > 0 && !(q > 0) && Number(t.amount) % p === 0) q = Number(t.amount) / p;
+  return { q: q > 0 ? q : null, p: p > 0 ? p : null };
+}
+const fmtQty = (q) => q == null ? "—"
+  : q.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+
+function kopHtml(d, logoSrc) {
+  const lines = [];
+  if (d.org) lines.push(`<div class="kop-org">${esc(d.org.toUpperCase())}</div>`);
+  if (d.school) lines.push(`<div class="kop-school">${esc(d.school.toUpperCase())}</div>`);
+  if (d.npsn) lines.push(`<div class="kop-line">NPSN: ${esc(d.npsn)}</div>`);
+  if (d.address) lines.push(`<div class="kop-line">${esc(d.address)}</div>`);
+  if (d.contact) lines.push(`<div class="kop-line">${esc(d.contact)}</div>`);
+  if (!lines.length && !logoSrc) return "";
+  return `<div class="kop">
+    ${logoSrc ? `<img class="kop-logo" src="${logoSrc}" alt="Logo">` : ""}
+    <div class="kop-text">${lines.join("")}</div>
+    ${logoSrc ? `<div class="kop-spacer"></div>` : ""}
+  </div>`;
+}
+
+function masukTable(list) {
   const total = list.reduce((s, t) => s + Number(t.amount), 0);
-  return `<h3>${title}</h3>
-  <table><thead><tr><th style="width:44px">No</th><th>Tanggal</th><th>Keterangan</th>
-    <th>Kategori</th><th class="num">Nominal</th></tr></thead><tbody>
+  return `<h3>Rincian Uang Masuk</h3>
+  <table class="report-table"><thead><tr><th style="width:44px">No</th><th>Tanggal</th>
+    <th>Uraian</th><th class="num">Total</th></tr></thead><tbody>
     ${list.length ? list.map((t, i) => `<tr><td>${i + 1}</td>
       <td style="white-space:nowrap">${fmtDate(t.txn_date)}</td>
       <td>${esc(t.description)}${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}</td>
-      <td>${esc(t.category)}</td><td class="num">${rp(t.amount)}</td></tr>`).join("")
-      : `<tr><td colspan="5" class="muted">Belum ada catatan.</td></tr>`}
-    <tr class="total"><td colspan="4">Total ${title.toLowerCase()}</td>
+      <td class="num">${rp(t.amount)}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="muted">Belum ada catatan uang masuk.</td></tr>`}
+    <tr class="total"><td colspan="3">Total uang masuk</td>
       <td class="num">${rp(total)}</td></tr>
   </tbody></table>`;
 }
-function renderReport() {
+
+function keluarTable(list) {
+  const total = list.reduce((s, t) => s + Number(t.amount), 0);
+  return `<h3>Rincian Pengeluaran</h3>
+  <table class="report-table"><thead><tr><th style="width:44px">No</th><th>Tanggal</th>
+    <th>Uraian</th><th class="num">Jumlah</th><th class="num">Harga</th>
+    <th class="num">Total</th></tr></thead><tbody>
+    ${list.length ? list.map((t, i) => {
+      const { q, p } = qtyPrice(t);
+      return `<tr><td>${i + 1}</td>
+      <td style="white-space:nowrap">${fmtDate(t.txn_date)}</td>
+      <td>${esc(t.description)}${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}</td>
+      <td class="num">${fmtQty(q)}</td>
+      <td class="num">${p ? rp(p) : "—"}</td>
+      <td class="num">${rp(t.amount)}</td></tr>`;
+    }).join("")
+      : `<tr><td colspan="6" class="muted">Belum ada catatan pengeluaran.</td></tr>`}
+    <tr class="total"><td colspan="5">Total pengeluaran</td>
+      <td class="num">${rp(total)}</td></tr>
+  </tbody></table>`;
+}
+
+/* HTML laporan utuh; imgSrc(path) menentukan sumber gambar
+   (signed URL di layar, base64 di file Word). */
+function reportHtml(imgSrc) {
+  const d = reportData();
   const t = totals();
-  const masuk = state.txns.filter((x) => x.type === "masuk");
-  const keluar = state.txns.filter((x) => x.type === "keluar");
   const byCat = {};
-  for (const x of keluar) byCat[x.category] = (byCat[x.category] || 0) + Number(x.amount);
-  const bendahara = state.members.find((m) => m.role === "bendahara");
-  const ketua = state.members.find((m) => m.role === "ketua");
+  for (const x of d.keluar) byCat[x.category] = (byCat[x.category] || 0) + Number(x.amount);
   const withPhotos = state.txns.filter((x) => x.receipt_path || x.item_photo_path);
   let lampNo = 0;
   const lampiran = withPhotos.map((x) => {
     const figs = [];
-    if (x.item_photo_path && state.photoUrls[x.item_photo_path])
-      figs.push(`<figure class="lampiran"><img src="${state.photoUrls[x.item_photo_path]}" alt="Foto barang">
+    if (x.item_photo_path && imgSrc(x.item_photo_path))
+      figs.push(`<figure class="lampiran"><img src="${imgSrc(x.item_photo_path)}" alt="Foto barang">
         <figcaption><strong>Lampiran ${++lampNo} — Foto barang.</strong>
         ${esc(x.description)} · ${fmtDate(x.txn_date)} · ${rp(x.amount)}</figcaption></figure>`);
-    if (x.receipt_path && state.photoUrls[x.receipt_path])
-      figs.push(`<figure class="lampiran"><img src="${state.photoUrls[x.receipt_path]}" alt="Foto struk">
+    if (x.receipt_path && imgSrc(x.receipt_path))
+      figs.push(`<figure class="lampiran"><img src="${imgSrc(x.receipt_path)}" alt="Foto struk">
         <figcaption><strong>Lampiran ${++lampNo} — Struk/resi.</strong>
         ${esc(x.description)} · ${fmtDate(x.txn_date)} · ${rp(x.amount)}</figcaption></figure>`);
     return figs.join("");
   }).join("");
-
-  document.getElementById("tab-body").innerHTML = `
-    <div class="row no-print" style="margin:10px 0">
-      <p class="muted" style="margin:0">Laporan di bawah ini siap dicetak atau disimpan sebagai PDF,
-      lengkap dengan lampiran foto barang dan struknya.</p>
-      <button class="btn narrow" id="print">Cetak / Simpan PDF</button>
+  const signName = (name) => `<strong>${esc(name || DOTS)}</strong>`;
+  return `
+    ${kopHtml(d, state.event.logo_path ? imgSrc(state.event.logo_path) : "")}
+    <h2 class="report-title">RINCIAN PENGELUARAN KEGIATAN ${esc(d.ev.name.toUpperCase())}</h2>
+    ${d.school ? `<div class="report-subtitle">${esc(d.school.toUpperCase())}</div>` : ""}
+    <div class="report-subtitle">TAHUN ${esc(d.year)}</div>
+    ${d.ev.description || d.ev.event_date || d.ev.location ? `<div class="sub">
+      ${esc(d.ev.description || "")}${d.ev.event_date ? ` · ${fmtDate(d.ev.event_date)}` : ""}
+      ${d.ev.location ? ` · ${esc(d.ev.location)}` : ""}</div>` : ""}
+    ${masukTable(d.masuk)}
+    ${keluarTable(d.keluar)}
+    <h3>Ringkasan</h3>
+    <table class="report-table"><tbody>
+      <tr><td>Total uang masuk</td><td class="num">${rp(t.masuk)}</td></tr>
+      <tr><td>Total uang keluar</td><td class="num">${rp(t.keluar)}</td></tr>
+      <tr class="total"><td>Saldo akhir</td><td class="num">${rp(t.saldo)}</td></tr>
+    </tbody></table>
+    ${Object.keys(byCat).length ? `<h3>Pengeluaran per kategori</h3>
+    <table class="report-table"><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1])
+      .map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num">${rp(v)}</td></tr>`).join("")}
+    </tbody></table>` : ""}
+    <div class="sign-date">${d.city ? esc(d.city) + ", " : ""}${fmtDate(today())}</div>
+    <div class="sign">
+      <div>Ketua Panitia<div class="space"></div>${signName(d.chair)}</div>
+      <div>Bendahara Panitia<div class="space"></div>${signName(d.treasurer)}</div>
     </div>
-    <div class="report">
-      <h2>Laporan Keuangan Kegiatan</h2>
-      <div class="sub">
-        <strong>${esc(state.event.name)}</strong>
-        ${state.event.description ? `<br>${esc(state.event.description)}` : ""}
-        ${state.event.event_date ? `<br>${fmtDate(state.event.event_date)}` : ""}
-        ${state.event.location ? ` · ${esc(state.event.location)}` : ""}
+    <div class="sign-principal">
+      <div>Mengetahui,<br>Kepala Sekolah${d.school ? " " + esc(d.school) : ""}
+        <div class="space"></div>${signName(d.principal)}</div>
+    </div>
+    ${lampiran ? `<div class="page-break"></div>
+      <h2 class="report-title">LAMPIRAN FOTO BARANG DAN STRUK</h2>
+      <div class="sub">${esc(d.ev.name)}</div>
+      <div class="lampiran-grid">${lampiran}</div>`
+      : `<p class="muted" style="margin-top:24px">Belum ada foto lampiran.
+         Upload foto struk dan barang pada transaksi agar muncul di sini.</p>`}`;
+}
+
+function reportSettingsForm() {
+  const ev = state.event;
+  const bendahara = state.members.find((m) => m.role === "bendahara");
+  const ketua = state.members.find((m) => m.role === "ketua");
+  const field = (label, name, value, placeholder) => `
+    <div><label>${label}</label>
+    <input name="${name}" value="${esc(value || "")}" placeholder="${esc(placeholder)}"></div>`;
+  return `<div class="card no-print">
+    <h2 style="margin-top:0">Pengaturan laporan</h2>
+    <p class="muted">Isi sekali, kop surat dan tanda tangan laporan mengikuti.
+    Semua boleh kosong; nama yang kosong tampil sebagai garis titik-titik
+    untuk diisi tangan, atau memakai nama anggota bila ada.</p>
+    <form id="report-settings">
+      <div class="row">
+        ${field("Nama yayasan (opsional)", "org_name", ev.org_name, "Contoh: Yayasan Pendidikan Islam Darussalam")}
+        ${field("Nama sekolah / instansi", "school_name", ev.school_name, "Contoh: SMP Islam Darussalam Palangka Raya")}
       </div>
-      ${reportTable(masuk, "Uang masuk")}
-      ${reportTable(keluar, "Uang keluar")}
-      <h3>Ringkasan</h3>
-      <table><tbody>
-        <tr><td>Total uang masuk</td><td class="num">${rp(t.masuk)}</td></tr>
-        <tr><td>Total uang keluar</td><td class="num">${rp(t.keluar)}</td></tr>
-        <tr class="total"><td>Saldo akhir</td><td class="num">${rp(t.saldo)}</td></tr>
-      </tbody></table>
-      ${Object.keys(byCat).length ? `<h3>Pengeluaran per kategori</h3>
-      <table><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1])
-        .map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num">${rp(v)}</td></tr>`).join("")}
-      </tbody></table>` : ""}
-      <div class="sign">
-        <div>Mengetahui,<br>Ketua Panitia<div class="space"></div>
-          <strong>${esc(ketua?.display_name || "…………………………")}</strong></div>
-        <div>Bendahara Kegiatan<div class="space"></div>
-          <strong>${esc(bendahara?.display_name || "…………………………")}</strong></div>
+      <div class="row">
+        ${field("NPSN (opsional)", "npsn", ev.npsn, "Contoh: 69900128")}
+        ${field("Kota untuk tanda tangan", "city", ev.city, "Contoh: Palangka Raya")}
       </div>
-      ${lampiran ? `<div class="page-break"></div>
-        <h2>Lampiran Foto Barang dan Struk</h2>
-        <div class="sub">${esc(state.event.name)}</div>
-        <div class="lampiran-grid">${lampiran}</div>`
-        : `<p class="muted" style="margin-top:24px">Belum ada foto lampiran.
-           Upload foto struk dan barang pada transaksi agar muncul di sini.</p>`}
+      ${field("Alamat (opsional)", "address", ev.address, "Alamat sekolah")}
+      ${field("Telepon / email (opsional)", "contact", ev.contact, "Contoh: Telp. (0536) … Email: …")}
+      <div class="row">
+        ${field("Nama ketua panitia", "chair_name", ev.chair_name, ketua?.display_name || "Nama ketua panitia")}
+        ${field("Nama bendahara", "treasurer_name", ev.treasurer_name, bendahara?.display_name || "Nama bendahara")}
+      </div>
+      ${field("Nama kepala sekolah", "principal_name", ev.principal_name, "Nama kepala sekolah")}
+      <label>Logo kop surat (gambar, boleh kosong)</label>
+      ${state.logoUrl ? `<img class="logo-preview" src="${state.logoUrl}" alt="Logo kop saat ini">
+        <label class="small"><input type="checkbox" name="del_logo" style="width:auto"> Hapus logo ini</label>` : ""}
+      <input name="logo" type="file" accept="image/png,image/jpeg,image/webp">
+      <p class="muted small">Logo tampil di kiri kop laporan. PNG transparan tetap transparan;
+      gambar diperkecil maks 512px agar tetap tajam dan hemat kuota.</p>
+      <div style="height:10px"></div>
+      <button class="btn" id="save-report-settings">Simpan pengaturan laporan</button>
+    </form>
+  </div>`;
+}
+
+function bindReportSettings() {
+  const form = document.getElementById("report-settings");
+  if (!form) return;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const btn = document.getElementById("save-report-settings");
+    btn.disabled = true; btn.textContent = "Menyimpan…";
+    try {
+      const patch = {};
+      for (const k of ["org_name","school_name","npsn","address","contact",
+                       "chair_name","principal_name","treasurer_name","city"])
+        patch[k] = f.get(k).trim() || null;
+      const oldLogo = state.event.logo_path || null;
+      const logoFile = f.get("logo");
+      if (logoFile && logoFile.size > 0) patch.logo_path = await uploadLogo(logoFile);
+      else if (f.get("del_logo") && oldLogo) patch.logo_path = null;
+      const { error } = await sb.from("kegiatan_events")
+        .update(patch).eq("id", state.event.id);
+      if (error) {
+        if (patch.logo_path && patch.logo_path !== oldLogo)
+          await sb.storage.from(BUCKET).remove([patch.logo_path]);
+        if (/org_name|school_name|npsn|address|contact|chair_name|principal_name|treasurer_name|city|logo_path/
+            .test(error.message || ""))
+          throw new Error("Kolom pengaturan laporan belum ada. Jalankan " +
+            "supabase/tambah-pengaturan-laporan.sql sekali di SQL Editor Supabase, lalu simpan lagi.");
+        throw error;
+      }
+      if (oldLogo && patch.logo_path !== undefined && patch.logo_path !== oldLogo)
+        await sb.storage.from(BUCKET).remove([oldLogo]);
+      toast("Pengaturan laporan tersimpan.");
+      await loadEvent(state.event.id); render();
+    } catch (e) {
+      fail(e);
+      btn.disabled = false; btn.textContent = "Simpan pengaturan laporan";
+    }
+  };
+}
+
+/* ---------------- Unduh PDF / Word / Excel ---------------- */
+const fileBase = () => "Laporan-" +
+  state.event.name.replace(/[^\w]+/g, "-").replace(/^-+|-+$/g, "");
+function downloadBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function imageDataUrls() {
+  const paths = [];
+  if (state.event.logo_path) paths.push(state.event.logo_path);
+  for (const t of state.txns) {
+    if (t.receipt_path) paths.push(t.receipt_path);
+    if (t.item_photo_path) paths.push(t.item_photo_path);
+  }
+  const map = {};
+  await Promise.all(paths.map(async (p) => {
+    const url = state.photoUrls[p];
+    if (!url) return;
+    try {
+      const blob = await (await fetch(url)).blob();
+      map[p] = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => resolve("");
+        r.readAsDataURL(blob);
+      });
+    } catch { map[p] = ""; }
+  }));
+  return map;
+}
+
+async function downloadWord() {
+  toast("Menyiapkan file Word…");
+  const imgs = await imageDataUrls();
+  const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="UTF-8">
+    <title>Laporan ${esc(state.event.name)}</title><style>
+    @page{size:A4;margin:2cm 1.8cm}
+    body{font-family:"Times New Roman",serif;font-size:12pt;color:#000}
+    .kop{text-align:center;border-bottom:3px double #000;padding-bottom:8px;margin-bottom:16px}
+    .kop-logo{width:80px;height:80px;object-fit:contain;float:left}
+    .kop-org{font-weight:bold;font-size:14pt}
+    .kop-school{font-weight:bold;font-size:16pt;color:#1a56a8}
+    .kop-line{font-size:10pt}
+    .report-title{text-align:center;font-size:14pt;margin:4px 0}
+    .report-subtitle{text-align:center;font-weight:bold;font-size:12pt}
+    .sub{text-align:center;color:#444;margin-bottom:12px}
+    h3{font-size:12pt;margin:16px 0 6px}
+    table{width:100%;border-collapse:collapse}
+    th,td{border:1px solid #666;padding:5px 7px;font-size:11pt;vertical-align:top}
+    th{background:#eee}
+    td.num,th.num{text-align:right}
+    tr.total td{font-weight:bold;background:#f5f5f5}
+    .muted{color:#555}.small{font-size:10pt}
+    .sign-date{text-align:right;margin-top:28px}
+    .sign{width:100%;margin-top:8px}
+    .sign div{width:48%;display:inline-block;text-align:center;vertical-align:top}
+    .sign .space,.sign-principal .space{height:70px}
+    .sign-principal{text-align:center;margin-top:28px}
+    .page-break{page-break-before:always}
+    .lampiran{display:inline-block;width:47%;vertical-align:top;margin:0 1% 14px 0;
+      border:1px solid #999;padding:8px}
+    .lampiran img{width:100%}
+    .lampiran figcaption{font-size:10pt;color:#333;margin-top:6px}
+    </style></head><body>${reportHtml((p) => imgs[p] || "")}</body></html>`;
+  downloadBlob(new Blob(["\ufeff" + html], { type: "application/msword" }),
+    fileBase() + ".doc");
+  toast("File Word diunduh.");
+}
+
+async function downloadPdf() {
+  const el = document.getElementById("report-doc");
+  if (!window.html2pdf || !el) {
+    toast("Pembuat PDF belum termuat. Gunakan Cetak / Simpan PDF dari browser.");
+    window.print();
+    return;
+  }
+  toast("Menyiapkan file PDF…");
+  try {
+    await window.html2pdf().set({
+      margin: [12, 12, 14, 12],
+      filename: fileBase() + ".pdf",
+      image: { type: "jpeg", quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"] },
+    }).from(el).save();
+    toast("File PDF diunduh.");
+  } catch (e) {
+    console.error(e);
+    toast("PDF langsung gagal dibuat. Gunakan Cetak / Simpan PDF dari browser.");
+    window.print();
+  }
+}
+
+function downloadExcel() {
+  if (!window.XLSX) {
+    toast("Pembuat Excel belum termuat. Coba lagi sebentar, atau unduh CSV di menu Transaksi.");
+    return;
+  }
+  const d = reportData();
+  const t = totals();
+  const rows = [];
+  const center = (v) => rows.push([v]);
+  if (d.org) center(d.org.toUpperCase());
+  if (d.school) center(d.school.toUpperCase());
+  if (d.npsn) center("NPSN: " + d.npsn);
+  if (d.address) center(d.address);
+  if (d.contact) center(d.contact);
+  rows.push([]);
+  center(`RINCIAN PENGELUARAN KEGIATAN ${d.ev.name.toUpperCase()}`);
+  if (d.school) center(d.school.toUpperCase());
+  center(`TAHUN ${d.year}`);
+  rows.push([]);
+  const table = (title, list, withQty) => {
+    rows.push([title]);
+    rows.push(withQty ? ["No", "Tanggal", "Uraian", "Jumlah", "Harga", "Total"]
+                      : ["No", "Tanggal", "Uraian", "", "", "Total"]);
+    list.forEach((x, i) => {
+      const { q, p } = qtyPrice(x);
+      rows.push([i + 1, fmtDate(x.txn_date),
+        x.description + (x.note ? ` (${x.note})` : ""),
+        withQty ? (q ?? "") : "", withQty ? (p ?? "") : "",
+        Number(x.amount)]);
+    });
+    rows.push(["", "", withQty ? "Total pengeluaran" : "Total uang masuk", "", "",
+      list.reduce((s, x) => s + Number(x.amount), 0)]);
+    rows.push([]);
+  };
+  table("Rincian Uang Masuk", d.masuk, false);
+  table("Rincian Pengeluaran", d.keluar, true);
+  rows.push(["Ringkasan"]);
+  rows.push(["", "", "Total uang masuk", "", "", t.masuk]);
+  rows.push(["", "", "Total uang keluar", "", "", t.keluar]);
+  rows.push(["", "", "Saldo akhir", "", "", t.saldo]);
+  rows.push([]);
+  rows.push(["Catatan: lampiran foto barang dan struk tersedia di file PDF/Word laporan ini."]);
+  rows.push([]);
+  rows.push(["", "", "", "", "", (d.city ? d.city + ", " : "") + fmtDate(today())]);
+  rows.push(["Ketua Panitia", "", "", "Bendahara Panitia"]);
+  rows.push([], [], []);
+  rows.push([d.chair || DOTS, "", "", d.treasurer || DOTS]);
+  rows.push([]);
+  rows.push(["", "", "Mengetahui,"]);
+  rows.push(["", "", "Kepala Sekolah" + (d.school ? " " + d.school : "")]);
+  rows.push([], [], []);
+  rows.push(["", "", d.principal || DOTS]);
+
+  const ws = window.XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"] = [{ wch: 8 }, { wch: 20 }, { wch: 48 }, { wch: 12 }, { wch: 18 }, { wch: 20 }];
+  const range = window.XLSX.utils.decode_range(ws["!ref"]);
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    for (const c of [3, 4, 5]) {
+      const cell = ws[window.XLSX.utils.encode_cell({ r, c })];
+      if (cell && typeof cell.v === "number")
+        cell.z = c === 3 ? '#,##0.##' : '"Rp"#,##0';
+    }
+  }
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, ws, "Rincian Pengeluaran");
+  window.XLSX.writeFile(wb, fileBase() + ".xlsx");
+  toast("File Excel diunduh.");
+}
+
+function renderReport() {
+  document.getElementById("tab-body").innerHTML = `
+    ${canEdit() ? reportSettingsForm() : ""}
+    <div class="row no-print" style="margin:10px 0">
+      <p class="muted" style="margin:0">Laporan di bawah ini siap diunduh sebagai
+      PDF, Word, atau Excel, lengkap dengan kop surat, tanda tangan,
+      dan lampiran foto barang dan struknya (di PDF/Word).</p>
+      <button class="btn narrow" id="dl-pdf">Unduh PDF</button>
+      <button class="btn narrow" id="dl-word">Unduh Word</button>
+      <button class="btn narrow" id="dl-excel">Unduh Excel</button>
+      <button class="btn-soft narrow" id="print">Cetak</button>
+    </div>
+    <div class="report" id="report-doc">
+      ${reportHtml((p) => state.photoUrls[p] || "")}
     </div>`;
+  bindReportSettings();
+  document.getElementById("dl-pdf").onclick = downloadPdf;
+  document.getElementById("dl-word").onclick = () =>
+    downloadWord().catch(fail);
+  document.getElementById("dl-excel").onclick = downloadExcel;
   document.getElementById("print").onclick = () => window.print();
 }
 

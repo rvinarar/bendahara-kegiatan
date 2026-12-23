@@ -28,6 +28,17 @@ create table if not exists public.kegiatan_events (
   event_date date,
   location text not null default '',
   status text not null default 'berjalan' check (status in ('berjalan','selesai')),
+  -- Pengaturan laporan: kop surat + tanda tangan (semua opsional).
+  org_name text,
+  school_name text,
+  npsn text,
+  address text,
+  contact text,
+  chair_name text,
+  principal_name text,
+  treasurer_name text,
+  city text,
+  logo_path text,
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null default now()
 );
@@ -49,6 +60,8 @@ create table if not exists public.kegiatan_transactions (
   description text not null,
   category text not null default 'Lainnya',
   amount numeric(16,2) not null check (amount > 0),
+  quantity numeric,
+  unit_price numeric,
   note text not null default '',
   receipt_path text,
   item_photo_path text,
@@ -79,6 +92,21 @@ create table if not exists public.kegiatan_audit_log (
   detail jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
+
+-- Instalasi lama yang menjalankan ulang file ini: tambahkan kolom
+-- pengaturan laporan & jumlah/harga satuan bila belum ada.
+alter table public.kegiatan_events add column if not exists org_name text;
+alter table public.kegiatan_events add column if not exists school_name text;
+alter table public.kegiatan_events add column if not exists npsn text;
+alter table public.kegiatan_events add column if not exists address text;
+alter table public.kegiatan_events add column if not exists contact text;
+alter table public.kegiatan_events add column if not exists chair_name text;
+alter table public.kegiatan_events add column if not exists principal_name text;
+alter table public.kegiatan_events add column if not exists treasurer_name text;
+alter table public.kegiatan_events add column if not exists city text;
+alter table public.kegiatan_events add column if not exists logo_path text;
+alter table public.kegiatan_transactions add column if not exists quantity numeric;
+alter table public.kegiatan_transactions add column if not exists unit_price numeric;
 
 create index if not exists idx_kegiatan_members_user on public.kegiatan_members(user_id);
 create index if not exists idx_kegiatan_txn_event on public.kegiatan_transactions(event_id, txn_date);
