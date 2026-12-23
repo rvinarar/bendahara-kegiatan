@@ -561,10 +561,11 @@ function txnDialog(txn, presetType) {
 
 /* ---------------- Laporan: kop surat, rincian, tanda tangan ---------------- */
 const DOTS = "………………………………";
-/* Template bawaan kop SMP Islam Darussalam. Dipakai hanya bila kolomnya
-   belum pernah disimpan (null). Sekolah lain tinggal mengedit di form
-   Pengaturan laporan; kolom yang sengaja dikosongkan lalu disimpan
-   tersimpan sebagai string kosong ("") dan dihormati apa adanya. */
+/* Template bawaan kop SMP Islam Darussalam, otomatis dipakai untuk
+   kolom kop yang kosong (belum pernah disimpan maupun tersimpan
+   kosong) dan untuk isian lama yang hanya potongan awal kop bawaan
+   (mis. alamat tersimpan sebagian). Sekolah lain menggantinya dengan
+   mengisi kolomnya sendiri di form Pengaturan laporan. */
 const KOP_DEFAULTS = {
   org_name: "YAYASAN PENDIDIKAN ISLAM DARUSSALAM",
   school_name: "SMP ISLAM DARUSSALAM PALANGKA RAYA",
@@ -576,8 +577,15 @@ const KOP_DEFAULTS = {
 };
 const KOP_KEYS = Object.keys(KOP_DEFAULTS);
 function kopValue(ev, key) {
-  const v = ev ? ev[key] : null;
-  return v == null ? KOP_DEFAULTS[key] : String(v).trim();
+  const v = ev && ev[key] != null ? String(ev[key]).trim() : "";
+  if (!v) return KOP_DEFAULTS[key];
+  /* Isian lama yang hanya potongan kop bawaan (alamat terpotong saat
+     disimpan sebelum template ada) dilengkapi jadi kop utuh. */
+  const norm = (s) => s.toLowerCase().replace(/complek/g, "komplek")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+  const nv = norm(v), nd = norm(KOP_DEFAULTS[key]);
+  if (nv.length >= 10 && nd.startsWith(nv)) return KOP_DEFAULTS[key];
+  return v;
 }
 function reportData() {
   const ev = state.event;
@@ -613,7 +621,7 @@ function kopHtml(d, logoSrc) {
   const lines = [];
   if (d.org) lines.push(`<div class="kop-org">${esc(d.org.toUpperCase())}</div>`);
   if (d.school) lines.push(`<div class="kop-school">${esc(d.school.toUpperCase())}</div>`);
-  if (d.npsn) lines.push(`<div class="kop-line">NPSN: ${esc(d.npsn)}</div>`);
+  if (d.npsn) lines.push(`<div class="kop-line">NPNS: ${esc(d.npsn)}</div>`);
   if (d.address) lines.push(`<div class="kop-line">${esc(d.address)}</div>`);
   if (d.contact) lines.push(`<div class="kop-line">${esc(d.contact)}</div>`);
   if (!lines.length && !logoSrc) return "";
@@ -728,9 +736,10 @@ function reportSettingsForm() {
     <input name="${name}" value="${esc(value || "")}" placeholder="${esc(placeholder)}"></div>`;
   return `<div class="card no-print">
     <h2 style="margin-top:0">Pengaturan laporan</h2>
-    <p class="muted">Kop surat bawaan adalah kop SMP Islam Darussalam.
-    Sekolah lain tinggal mengganti isinya di sini, termasuk mengosongkan
-    kolom yang tidak dipakai, lalu Simpan. Nama ketua panitia/bendahara
+    <p class="muted">Kop surat otomatis memakai kop SMP Islam Darussalam:
+    kolom yang kosong akan diisi kop bawaan itu. Sekolah lain menggantinya
+    dengan mengisi kolom-kolom ini dengan kop sendiri, lalu Simpan.
+    Nama ketua panitia/bendahara
     yang kosong tampil sebagai garis titik-titik untuk diisi tangan,
     atau memakai nama anggota bila ada.</p>
     <form id="report-settings">
@@ -739,7 +748,7 @@ function reportSettingsForm() {
         ${field("Nama sekolah / instansi", "school_name", kopValue(ev, "school_name"), "Nama sekolah / instansi")}
       </div>
       <div class="row">
-        ${field("NPSN (opsional)", "npsn", kopValue(ev, "npsn"), "NPSN")}
+        ${field("NPNS (opsional)", "npsn", kopValue(ev, "npsn"), "NPNS")}
         ${field("Kota untuk tanda tangan", "city", kopValue(ev, "city"), "Kota")}
       </div>
       ${field("Alamat (opsional)", "address", kopValue(ev, "address"), "Alamat sekolah")}
@@ -892,15 +901,17 @@ async function downloadPdf() {
   if (btn) { btn.disabled = true; btn.textContent = "Menyiapkan PDF…"; }
   toast("Menyiapkan file PDF…");
   let wrap = null;
+  const prevScrollY = window.scrollY;
   try {
     const imgs = await imageDataUrls();
     wrap = document.createElement("div");
     wrap.id = "pdf-clone-wrap";
     wrap.setAttribute("aria-hidden", "true");
     wrap.innerHTML = `<style>
-      #pdf-clone-wrap{position:fixed;top:0;left:0;width:794px;z-index:9998;
-        background:#fff;overflow:hidden}
-      #pdf-clone{width:794px;padding:45px;background:#fff;color:#111;
+      #pdf-clone-wrap{position:absolute;top:0;left:0;width:794px;z-index:9998;
+        background:#fff;overflow:hidden;margin:0;padding:0}
+      #pdf-clone{width:794px;padding:40px 45px;background:#fff;color:#111;
+        border:0;border-radius:0;box-shadow:none;margin:0;
         font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
         font-size:14px;line-height:1.45}
       #pdf-clone *{box-sizing:border-box;color:#111}
@@ -916,7 +927,8 @@ async function downloadPdf() {
       #pdf-clone .kop-text{flex:1;text-align:center}
       #pdf-clone .kop-org{font-weight:700;font-size:1.05rem}
       #pdf-clone .kop-school{font-weight:800;font-size:1.35rem;color:#1a56a8;line-height:1.25}
-      #pdf-clone .kop-line{font-size:.88rem;color:#444}
+      #pdf-clone .kop-line{font-size:.88rem;color:#444;white-space:normal;
+        overflow-wrap:break-word}
       #pdf-clone .report-title{font-size:1.15rem}
       #pdf-clone .report-subtitle{text-align:center;font-weight:700}
       #pdf-clone table{width:100%;border-collapse:collapse;font-size:.95rem}
@@ -939,6 +951,10 @@ async function downloadPdf() {
       #pdf-clone .lampiran figcaption{font-size:.88rem;color:#555;margin-top:8px}
     </style><div id="pdf-clone">${reportHtml((p) => imgs[p] || "")}</div>`;
     document.body.appendChild(wrap);
+    /* html2canvas menggeser hasil tangkapan mengikuti posisi scroll
+       halaman di HP, jadi naik ke paling atas dulu sebelum menangkap
+       (posisi scroll dikembalikan setelah selesai). */
+    window.scrollTo(0, 0);
     const clone = document.getElementById("pdf-clone");
     /* Tunggu semua gambar (logo + foto lampiran) dan font selesai,
        lalu beri browser dua frame untuk benar-benar me-render klon. */
@@ -964,7 +980,8 @@ async function downloadPdf() {
         width: 794, height, windowWidth: 794,
       },
       jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-      pagebreak: { mode: ["css", "legacy"], before: ".page-break" },
+      pagebreak: { mode: ["css", "legacy"], before: ".page-break",
+        avoid: ["tr", "h3", ".sign", ".sign-principal", "figure.lampiran"] },
     }).from(clone).save();
     toast("File PDF diunduh.");
   } catch (e) {
@@ -973,6 +990,7 @@ async function downloadPdf() {
     window.print();
   } finally {
     if (wrap) wrap.remove();
+    window.scrollTo(0, prevScrollY);
     if (btn) { btn.disabled = false; btn.textContent = "Unduh PDF"; }
   }
 }
@@ -988,7 +1006,7 @@ function downloadExcel() {
   const center = (v) => rows.push([v]);
   if (d.org) center(d.org.toUpperCase());
   if (d.school) center(d.school.toUpperCase());
-  if (d.npsn) center("NPSN: " + d.npsn);
+  if (d.npsn) center("NPNS: " + d.npsn);
   if (d.address) center(d.address);
   if (d.contact) center(d.contact);
   rows.push([]);

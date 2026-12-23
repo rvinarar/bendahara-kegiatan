@@ -22,7 +22,7 @@ bisa melihat.
   diperkecil di browser (maks ±1280px) agar hemat kuota, disimpan di bucket
   privat dan ditampilkan lewat tautan bertanda tangan (signed URL).
 - **Pengaturan laporan per kegiatan** — kop surat bawaan SMP Islam
-  Darussalam Palangka Raya (yayasan, sekolah, NPSN, alamat, telepon/email,
+  Darussalam Palangka Raya (yayasan, sekolah, NPNS, alamat, telepon/email,
   kota, nama kepala sekolah) yang bisa diedit/dikosongkan sekolah lain,
   plus **logo kop** yang bisa diupload/diganti/dihapus, nama ketua panitia
   dan bendahara. Hanya bendahara yang bisa mengubah.

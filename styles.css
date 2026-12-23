@@ -84,7 +84,7 @@ ol.steps li{margin:8px 0;line-height:1.55}
 .kop-text{flex:1;text-align:center}
 .kop-org{font-weight:700;font-size:1.05rem;letter-spacing:.02em}
 .kop-school{font-weight:800;font-size:1.35rem;color:#1a56a8;line-height:1.25}
-.kop-line{font-size:.88rem;color:#444}
+.kop-line{font-size:.88rem;color:#444;white-space:normal;overflow-wrap:break-word}
 .logo-preview{width:96px;height:96px;object-fit:contain;border:1px solid var(--line);
   border-radius:12px;background:#fff;margin-top:8px;display:block}
 .report-title{font-size:1.15rem;letter-spacing:.01em}
