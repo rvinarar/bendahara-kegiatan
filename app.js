@@ -853,28 +853,105 @@ async function downloadWord() {
   toast("File Word diunduh.");
 }
 
+/* PDF dibuat dari klon laporan khusus selebar A4 (794px) yang ditaruh
+   ter-render di pojok kiri atas layar, BUKAN dari elemen laporan yang
+   sedang tampil. Menangkap elemen yang sedang tampil di HP membuat
+   html2canvas salah menghitung posisi scroll sehingga isi laporan
+   bergeser keluar halaman dan PDF-nya kosong. Gambar disematkan
+   sebagai data URL (seperti Word) agar tidak gagal karena CORS
+   signed URL, dan ditunggu sampai termuat sebelum ditangkap. */
 async function downloadPdf() {
-  const el = document.getElementById("report-doc");
-  if (!window.html2pdf || !el) {
+  if (!window.html2pdf) {
     toast("Pembuat PDF belum termuat. Gunakan Cetak / Simpan PDF dari browser.");
     window.print();
     return;
   }
+  const btn = document.getElementById("dl-pdf");
+  if (btn) { btn.disabled = true; btn.textContent = "Menyiapkan PDF…"; }
   toast("Menyiapkan file PDF…");
+  let wrap = null;
   try {
+    const imgs = await imageDataUrls();
+    wrap = document.createElement("div");
+    wrap.id = "pdf-clone-wrap";
+    wrap.setAttribute("aria-hidden", "true");
+    wrap.innerHTML = `<style>
+      #pdf-clone-wrap{position:fixed;top:0;left:0;width:794px;z-index:9998;
+        background:#fff;overflow:hidden}
+      #pdf-clone{width:794px;padding:45px;background:#fff;color:#111;
+        font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+        font-size:14px;line-height:1.45}
+      #pdf-clone *{box-sizing:border-box;color:#111}
+      #pdf-clone h2{text-align:center;margin:.2em 0}
+      #pdf-clone h3{margin:1em 0 .4em}
+      #pdf-clone .sub{text-align:center;color:#555;margin-bottom:18px}
+      #pdf-clone .muted{color:#555}
+      #pdf-clone .small{font-size:.88rem}
+      #pdf-clone .kop{display:flex;align-items:center;gap:16px;
+        border-bottom:3px double #333;padding-bottom:10px;margin-bottom:18px}
+      #pdf-clone .kop-logo{width:84px;height:84px;object-fit:contain;flex:0 0 auto}
+      #pdf-clone .kop-spacer{width:84px;flex:0 0 auto}
+      #pdf-clone .kop-text{flex:1;text-align:center}
+      #pdf-clone .kop-org{font-weight:700;font-size:1.05rem}
+      #pdf-clone .kop-school{font-weight:800;font-size:1.35rem;color:#1a56a8;line-height:1.25}
+      #pdf-clone .kop-line{font-size:.88rem;color:#444}
+      #pdf-clone .report-title{font-size:1.15rem}
+      #pdf-clone .report-subtitle{text-align:center;font-weight:700}
+      #pdf-clone table{width:100%;border-collapse:collapse;font-size:.95rem}
+      #pdf-clone th,#pdf-clone td{padding:9px 8px;text-align:left;vertical-align:top}
+      #pdf-clone .report-table th,#pdf-clone .report-table td{border:1px solid #999}
+      #pdf-clone .report-table th{background:#eee;font-weight:600}
+      #pdf-clone td.num,#pdf-clone th.num{text-align:right;white-space:nowrap}
+      #pdf-clone tr.total td{font-weight:700;background:#f5f5f5}
+      #pdf-clone .sign-date{text-align:right;margin-top:36px}
+      #pdf-clone .sign{display:flex;gap:24px;margin-top:10px;text-align:center}
+      #pdf-clone .sign>div{flex:1}
+      #pdf-clone .sign .space{height:72px}
+      #pdf-clone .sign-principal{text-align:center;margin-top:30px}
+      #pdf-clone .sign-principal .space{height:72px}
+      #pdf-clone .page-break{height:1px;break-before:page;page-break-before:always}
+      #pdf-clone .lampiran-grid{display:block}
+      #pdf-clone figure.lampiran{display:inline-block;width:48%;vertical-align:top;
+        margin:0 1% 16px 0;border:1px solid #bbb;border-radius:12px;padding:12px}
+      #pdf-clone .lampiran img{width:100%;max-height:340px;object-fit:contain;background:#fafafa}
+      #pdf-clone .lampiran figcaption{font-size:.88rem;color:#555;margin-top:8px}
+    </style><div id="pdf-clone">${reportHtml((p) => imgs[p] || "")}</div>`;
+    document.body.appendChild(wrap);
+    const clone = document.getElementById("pdf-clone");
+    /* Tunggu semua gambar (logo + foto lampiran) dan font selesai,
+       lalu beri browser dua frame untuk benar-benar me-render klon. */
+    await Promise.all([...clone.querySelectorAll("img")].map((img) =>
+      img.complete && img.naturalWidth
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            img.onload = img.onerror = resolve;
+            setTimeout(resolve, 5000);
+          })));
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const height = Math.ceil(clone.getBoundingClientRect().height);
+    if (!height) throw new Error("Klon laporan kosong");
     await window.html2pdf().set({
-      margin: [12, 12, 14, 12],
+      margin: 0,
       filename: fileBase() + ".pdf",
       image: { type: "jpeg", quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+      html2canvas: {
+        scale: 2, useCORS: true, allowTaint: false,
+        backgroundColor: "#ffffff",
+        scrollX: 0, scrollY: 0, x: 0, y: 0,
+        width: 794, height, windowWidth: 794,
+      },
       jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-      pagebreak: { mode: ["css", "legacy"] },
-    }).from(el).save();
+      pagebreak: { mode: ["css", "legacy"], before: ".page-break" },
+    }).from(clone).save();
     toast("File PDF diunduh.");
   } catch (e) {
     console.error(e);
     toast("PDF langsung gagal dibuat. Gunakan Cetak / Simpan PDF dari browser.");
     window.print();
+  } finally {
+    if (wrap) wrap.remove();
+    if (btn) { btn.disabled = false; btn.textContent = "Unduh PDF"; }
   }
 }
 
