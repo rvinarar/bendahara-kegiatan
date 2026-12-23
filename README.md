@@ -36,6 +36,10 @@ bisa melihat.
   (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, blok tanda tangan ketua panitia, bendahara, dan
   "Mengetahui, Kepala Sekolah", lalu lampiran foto barang dan struk
   berurutan bernomor (di PDF/Word; Excel berisi tabel dan tanda tangannya).
+  Foto lampiran disematkan langsung ke file PDF/Word; bila ada foto yang
+  gagal dimuat, lampirannya ditandai jelas dan aplikasi memberi tahu
+  untuk mengunduh ulang. Tabel transaksi tampil sebagai kartu di HP
+  agar tidak melebar keluar layar.
 - **Ekspor CSV**, pencarian/filter transaksi, jejak perubahan otomatis.
 
 ## Cara memasang (pemilik aplikasi)

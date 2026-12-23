@@ -687,17 +687,17 @@ function renderSummary() {
 }
 
 function txnTable(list, withActions) {
-  return `<table><thead><tr>
+  return `<table class="txn-table"><thead><tr>
       <th>Tanggal</th><th>Keterangan</th>
       <th class="num">Nominal</th><th>Bukti</th>${withActions && canEdit() ? "<th></th>" : ""}
     </tr></thead><tbody>
     ${list.map((t) => `<tr>
-      <td style="white-space:nowrap">${fmtDate(t.txn_date)}</td>
-      <td>${esc(t.description)}${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}</td>
-      <td class="num ${t.type === "masuk" ? "amount-in" : "amount-out"}">
+      <td class="txn-date">${fmtDate(t.txn_date)}</td>
+      <td class="txn-desc">${esc(t.description)}${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}</td>
+      <td class="num txn-amount ${t.type === "masuk" ? "amount-in" : "amount-out"}">
         ${t.type === "masuk" ? "+" : "−"}${rp(t.amount)}</td>
-      <td>${thumbs(t)}</td>
-      ${withActions && canEdit() ? `<td style="white-space:nowrap">
+      <td class="txn-proof">${thumbs(t)}</td>
+      ${withActions && canEdit() ? `<td class="txn-actions">
         <button class="btn-ghost" data-edit="${t.id}">Ubah</button>
         <button class="btn-ghost" data-del="${t.id}">Hapus</button></td>` : ""}
     </tr>`).join("")}
@@ -1044,14 +1044,17 @@ function reportHtml(imgSrc) {
   let lampNo = 0;
   const lampiran = withPhotos.map((x) => {
     const figs = [];
-    if (x.item_photo_path && imgSrc(x.item_photo_path))
-      figs.push(`<figure class="lampiran"><img src="${imgSrc(x.item_photo_path)}" alt="Foto barang">
-        <figcaption><strong>Lampiran ${++lampNo} — Foto barang.</strong>
-        ${esc(x.description)} · ${fmtDate(x.txn_date)} · ${rp(x.amount)}</figcaption></figure>`);
-    if (x.receipt_path && imgSrc(x.receipt_path))
-      figs.push(`<figure class="lampiran"><img src="${imgSrc(x.receipt_path)}" alt="Foto struk">
-        <figcaption><strong>Lampiran ${++lampNo} — Struk/resi.</strong>
-        ${esc(x.description)} · ${fmtDate(x.txn_date)} · ${rp(x.amount)}</figcaption></figure>`);
+    const fig = (path, label) => {
+      const src = imgSrc(path);
+      return `<figure class="lampiran">${src
+        ? `<img src="${src}" alt="${label}">`
+        : `<div class="lampiran-missing">Foto ${label.toLowerCase()} tidak dapat
+           dimuat saat file dibuat. Buka aplikasi lalu unduh ulang laporannya.</div>`}
+        <figcaption><strong>Lampiran ${++lampNo} — ${label}.</strong>
+        ${esc(x.description)} · ${fmtDate(x.txn_date)} · ${rp(x.amount)}</figcaption></figure>`;
+    };
+    if (x.item_photo_path) figs.push(fig(x.item_photo_path, "Foto barang"));
+    if (x.receipt_path) figs.push(fig(x.receipt_path, "Struk/resi"));
     return figs.join("");
   }).join("");
   const signName = (name) => `<strong>${esc(name || DOTS)}</strong>`;
@@ -1186,71 +1189,235 @@ function downloadBlob(blob, filename) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+/* Ambil foto lampiran + logo sebagai data URL untuk disematkan ke
+   PDF/Word. Jalur utama: unduh langsung dari Storage Supabase
+   (sb.storage.download, terautentikasi) — mengambil signed URL dengan
+   fetch biasa bisa gagal/berisi pesan error, dan blob error itu dulu
+   ikut tersemat sehingga gambar lampiran kosong di PDF/Word.
+   Setiap blob diperiksa benar-benar gambar; foto diperkecil maks
+   1000px JPEG agar file Word/PDF ringan dan Word di HP tidak kewalahan
+   membuka base64 besar. Mengembalikan { map, failures }. */
 async function imageDataUrls() {
+  await refreshPhotoUrls();
   const paths = [];
   if (state.event.logo_path) paths.push(state.event.logo_path);
   for (const t of state.txns) {
     if (t.receipt_path) paths.push(t.receipt_path);
     if (t.item_photo_path) paths.push(t.item_photo_path);
   }
-  const map = {};
-  const toDataUrl = async (url) => {
-    const blob = await (await fetch(url)).blob();
-    return new Promise((resolve) => {
-      const r = new FileReader();
-      r.onload = () => resolve(r.result);
-      r.onerror = () => resolve("");
-      r.readAsDataURL(blob);
-    });
+  const blobToDataUrl = (blob) => new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = () => resolve("");
+    r.readAsDataURL(blob);
+  });
+  const shrink = async (blob, keepPng) => {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const max = 1000;
+      const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      if (scale >= 1 && blob.size < 350000) return blobToDataUrl(blob);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!keepPng) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const out = await new Promise((resolve) =>
+        canvas.toBlob(resolve, keepPng ? "image/png" : "image/jpeg", 0.82));
+      return out ? blobToDataUrl(out) : "";
+    } catch { return ""; }
   };
-  await Promise.all(paths.map(async (p) => {
-    const url = state.photoUrls[p];
-    if (!url) return;
-    try { map[p] = await toDataUrl(url); } catch { map[p] = ""; }
+  const map = {};
+  const failures = [];
+  await Promise.all([...new Set(paths)].map(async (p) => {
+    let blob = null;
+    try {
+      const { data, error } = await sb.storage.from(BUCKET).download(p);
+      if (!error && data && /^image\//.test(data.type || "")) blob = data;
+    } catch { /* lanjut ke cadangan signed URL */ }
+    if (!blob && state.photoUrls[p]) {
+      try {
+        const res = await fetch(state.photoUrls[p]);
+        if (res.ok) {
+          const b = await res.blob();
+          if (/^image\//.test(b.type || "")) blob = b;
+        }
+      } catch { /* dicatat sebagai gagal di bawah */ }
+    }
+    const dataUrl = blob
+      ? await shrink(blob, p === state.event.logo_path && /png|webp/.test(blob.type))
+      : "";
+    if (dataUrl.startsWith("data:image/")) map[p] = dataUrl;
+    else { map[p] = ""; failures.push(p); }
   }));
   /* Logo bawaan sudah berupa data URI, langsung disematkan agar
      PDF/Word mandiri tanpa mengambil file apa pun. */
   if (!state.event.logo_path) map[DEFAULT_LOGO_KEY] = DEFAULT_LOGO_SRC;
-  return map;
+  return { map, failures };
+}
+const photoFailNote = (failures) => failures.length
+  ? ` Tapi ${failures.length} foto gagal dimuat dan ditandai di lampiran — ` +
+    "periksa koneksi lalu unduh ulang."
+  : "";
+
+/* HTML khusus Word (.doc): Word di HP mengabaikan <style> dan elemen
+   figure/flex/grid, sehingga laporan lama menumpuk dan tabelnya menyatu.
+   Di sini semua tata letak memakai tabel + gaya inline + atribut
+   border/width eksplisit yang dipahami Word. */
+function wordReportHtml(imgs) {
+  const d = reportData();
+  const t = totals();
+  const F = "font-family:'Times New Roman',serif;color:#000";
+  const cell = "border:1px solid #666;padding:5px 7px;font-size:11pt;vertical-align:top;" + F;
+  const head = cell + ";background:#eeeeee;font-weight:bold;text-align:left";
+  const num = cell + ";text-align:right;white-space:nowrap";
+  const headNum = head + ";text-align:right";
+  const tbl = 'border="1" cellspacing="0" cellpadding="0" width="100%" ' +
+    'style="border-collapse:collapse;width:100%;mso-table-layout-alt:fixed"';
+  const p = (style, inner) => `<p style="margin:0;${F};${style}">${inner}</p>`;
+  const logoSrc = imgs[logoKey(state.event)] || "";
+  const kopLines = [
+    d.org ? p("text-align:center;font-size:14pt;font-weight:bold", esc(d.org.toUpperCase())) : "",
+    d.school ? p("text-align:center;font-size:16pt;font-weight:bold;color:#1a56a8", esc(d.school.toUpperCase())) : "",
+    d.npsn ? p("text-align:center;font-size:10pt", "NPNS: " + esc(d.npsn)) : "",
+    d.address ? p("text-align:center;font-size:10pt", esc(d.address)) : "",
+    d.contact ? p("text-align:center;font-size:10pt", esc(d.contact)) : "",
+  ].join("");
+  const kop = `<table cellspacing="0" cellpadding="0" width="100%"
+      style="border-collapse:collapse;width:100%;border-bottom:3px double #000">
+    <tr>
+      <td width="90" style="width:90px;vertical-align:middle;padding-bottom:8px">
+        ${logoSrc ? `<img src="${logoSrc}" width="80" height="80" alt="Logo"
+          style="width:80px;height:80px">` : ""}</td>
+      <td style="vertical-align:middle;padding-bottom:8px">${kopLines}</td>
+      <td width="90" style="width:90px;padding-bottom:8px"></td>
+    </tr></table>`;
+  const masukTotal = d.masuk.reduce((s, x) => s + Number(x.amount), 0);
+  const masuk = `${p("font-size:12pt;font-weight:bold;margin:16px 0 6px", "Rincian Uang Masuk")}
+    <table ${tbl}><tr>
+      <th width="7%" style="${head};width:7%">No</th>
+      <th width="24%" style="${head};width:24%">Tanggal</th>
+      <th width="44%" style="${head};width:44%">Uraian</th>
+      <th width="25%" style="${headNum};width:25%">Total</th></tr>
+    ${d.masuk.length ? d.masuk.map((x, i) => `<tr>
+      <td style="${cell}">${i + 1}</td>
+      <td style="${cell};white-space:nowrap">${fmtDate(x.txn_date)}</td>
+      <td style="${cell}">${esc(x.description)}${x.note ? `<br><span style="font-size:10pt;color:#555">${esc(x.note)}</span>` : ""}</td>
+      <td style="${num}">${rp(x.amount)}</td></tr>`).join("")
+      : `<tr><td colspan="4" style="${cell};color:#555">Belum ada catatan uang masuk.</td></tr>`}
+    <tr><td colspan="3" style="${cell};font-weight:bold;background:#f5f5f5">Total uang masuk</td>
+      <td style="${num};font-weight:bold;background:#f5f5f5">${rp(masukTotal)}</td></tr>
+    </table>`;
+  const keluarTotal = d.keluar.reduce((s, x) => s + Number(x.amount), 0);
+  const keluar = `${p("font-size:12pt;font-weight:bold;margin:16px 0 6px", "Rincian Pengeluaran")}
+    <table ${tbl}><tr>
+      <th width="6%" style="${head};width:6%">No</th>
+      <th width="20%" style="${head};width:20%">Tanggal</th>
+      <th width="34%" style="${head};width:34%">Uraian</th>
+      <th width="11%" style="${headNum};width:11%">Jumlah</th>
+      <th width="14%" style="${headNum};width:14%">Harga</th>
+      <th width="15%" style="${headNum};width:15%">Total</th></tr>
+    ${d.keluar.length ? d.keluar.map((x, i) => {
+      const { q, pr } = (() => { const v = qtyPrice(x); return { q: v.q, pr: v.p }; })();
+      return `<tr>
+      <td style="${cell}">${i + 1}</td>
+      <td style="${cell};white-space:nowrap">${fmtDate(x.txn_date)}</td>
+      <td style="${cell}">${esc(x.description)}${x.note ? `<br><span style="font-size:10pt;color:#555">${esc(x.note)}</span>` : ""}</td>
+      <td style="${num}">${fmtQty(q)}</td>
+      <td style="${num}">${pr ? rp(pr) : "—"}</td>
+      <td style="${num}">${rp(x.amount)}</td></tr>`;
+    }).join("")
+      : `<tr><td colspan="6" style="${cell};color:#555">Belum ada catatan pengeluaran.</td></tr>`}
+    <tr><td colspan="5" style="${cell};font-weight:bold;background:#f5f5f5">Total pengeluaran</td>
+      <td style="${num};font-weight:bold;background:#f5f5f5">${rp(keluarTotal)}</td></tr>
+    </table>`;
+  const ringkasan = `${p("font-size:12pt;font-weight:bold;margin:16px 0 6px", "Ringkasan")}
+    <table ${tbl}>
+      <tr><td width="70%" style="${cell};width:70%">Total uang masuk</td>
+        <td width="30%" style="${num};width:30%">${rp(t.masuk)}</td></tr>
+      <tr><td style="${cell}">Total uang keluar</td>
+        <td style="${num}">${rp(t.keluar)}</td></tr>
+      <tr><td style="${cell};font-weight:bold;background:#f5f5f5">Saldo akhir</td>
+        <td style="${num};font-weight:bold;background:#f5f5f5">${rp(t.saldo)}</td></tr>
+    </table>`;
+  const signName = (name) => `<strong>${esc(name || DOTS)}</strong>`;
+  const tandaTangan = `
+    ${p("text-align:right;font-size:12pt;margin-top:28px",
+      `${d.city ? esc(d.city) + ", " : ""}${fmtDate(today())}`)}
+    <table cellspacing="0" cellpadding="0" width="100%"
+      style="border-collapse:collapse;width:100%;margin-top:8px"><tr>
+      <td width="50%" style="width:50%;text-align:center;vertical-align:top;${F};font-size:12pt">
+        Ketua Panitia<div style="height:70px"></div>${signName(d.chair)}</td>
+      <td width="50%" style="width:50%;text-align:center;vertical-align:top;${F};font-size:12pt">
+        Bendahara Panitia<div style="height:70px"></div>${signName(d.treasurer)}</td>
+    </tr></table>
+    ${p("text-align:center;font-size:12pt;margin-top:28px",
+      `Mengetahui,<br>Kepala Sekolah${d.school ? " " + esc(d.school) : ""}`)}
+    <div style="height:70px"></div>
+    ${p("text-align:center;font-size:12pt", signName(d.principal))}`;
+  let lampNo = 0;
+  const figs = [];
+  for (const x of state.txns) {
+    const add = (path, label) => {
+      if (!path) return;
+      const src = imgs[path] || "";
+      figs.push(`<td width="50%" style="width:50%;border:1px solid #999;
+          padding:8px;vertical-align:top;${F}">
+        ${src ? `<img src="${src}" width="300" alt="${label}"
+            style="width:300px;max-width:100%">`
+          : p("font-size:10pt;color:#555;border:1px dashed #999;padding:18px 8px;text-align:center",
+              `Foto ${label.toLowerCase()} tidak dapat dimuat saat file dibuat. ` +
+              "Buka aplikasi lalu unduh ulang laporannya.")}
+        ${p("font-size:10pt;color:#333;margin-top:6px",
+          `<strong>Lampiran ${++lampNo} — ${label}.</strong> ` +
+          `${esc(x.description)} · ${fmtDate(x.txn_date)} · ${rp(x.amount)}`)}
+      </td>`);
+    };
+    add(x.item_photo_path, "Foto barang");
+    add(x.receipt_path, "Struk/resi");
+  }
+  const lampiran = figs.length ? `
+    <br clear="all" style="page-break-before:always">
+    ${p("text-align:center;font-size:14pt;font-weight:bold", "LAMPIRAN FOTO BARANG DAN STRUK")}
+    ${p("text-align:center;font-size:11pt;color:#444;margin-bottom:12px", esc(d.ev.name))}
+    <table cellspacing="0" cellpadding="0" width="100%"
+      style="border-collapse:collapse;width:100%">
+      ${figs.map((f, i) => i % 2 === 0
+        ? `<tr>${f}${figs[i + 1] || '<td width="50%" style="width:50%"></td>'}</tr>` : "").join("")}
+    </table>`
+    : p("font-size:11pt;color:#555;margin-top:24px",
+        "Belum ada foto lampiran. Upload foto struk dan barang pada transaksi agar muncul di sini.");
+  return `${kop}
+    ${p("text-align:center;font-size:14pt;font-weight:bold;margin-top:14px",
+      "RINCIAN PENGELUARAN KEGIATAN " + esc(d.ev.name.toUpperCase()))}
+    ${d.school ? p("text-align:center;font-size:12pt;font-weight:bold", esc(d.school.toUpperCase())) : ""}
+    ${p("text-align:center;font-size:12pt;font-weight:bold", "TAHUN " + esc(d.year))}
+    ${d.ev.description || d.ev.event_date || d.ev.location
+      ? p("text-align:center;font-size:11pt;color:#444;margin-bottom:8px",
+          `${esc(d.ev.description || "")}${d.ev.event_date ? " · " + fmtDate(d.ev.event_date) : ""}` +
+          `${d.ev.location ? " · " + esc(d.ev.location) : ""}`) : ""}
+    ${masuk}
+    ${keluar}
+    ${ringkasan}
+    ${tandaTangan}
+    ${lampiran}`;
 }
 
 async function downloadWord() {
   toast("Menyiapkan file Word…");
-  const imgs = await imageDataUrls();
+  const { map: imgs, failures } = await imageDataUrls();
   const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office"
     xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="UTF-8">
-    <title>Laporan ${esc(state.event.name)}</title><style>
-    @page{size:A4;margin:2cm 1.8cm}
-    body{font-family:"Times New Roman",serif;font-size:12pt;color:#000}
-    .kop{text-align:center;border-bottom:3px double #000;padding-bottom:8px;margin-bottom:16px}
-    .kop-logo{width:80px;height:80px;object-fit:contain;float:left}
-    .kop-org{font-weight:bold;font-size:14pt}
-    .kop-school{font-weight:bold;font-size:16pt;color:#1a56a8}
-    .kop-line{font-size:10pt}
-    .report-title{text-align:center;font-size:14pt;margin:4px 0}
-    .report-subtitle{text-align:center;font-weight:bold;font-size:12pt}
-    .sub{text-align:center;color:#444;margin-bottom:12px}
-    h3{font-size:12pt;margin:16px 0 6px}
-    table{width:100%;border-collapse:collapse}
-    th,td{border:1px solid #666;padding:5px 7px;font-size:11pt;vertical-align:top}
-    th{background:#eee}
-    td.num,th.num{text-align:right}
-    tr.total td{font-weight:bold;background:#f5f5f5}
-    .muted{color:#555}.small{font-size:10pt}
-    .sign-date{text-align:right;margin-top:28px}
-    .sign{width:100%;margin-top:8px}
-    .sign div{width:48%;display:inline-block;text-align:center;vertical-align:top}
-    .sign .space,.sign-principal .space{height:70px}
-    .sign-principal{text-align:center;margin-top:28px}
-    .page-break{page-break-before:always}
-    .lampiran{display:inline-block;width:47%;vertical-align:top;margin:0 1% 14px 0;
-      border:1px solid #999;padding:8px}
-    .lampiran img{width:100%}
-    .lampiran figcaption{font-size:10pt;color:#333;margin-top:6px}
-    </style></head><body>${reportHtml((p) => imgs[p] || "")}</body></html>`;
+    <title>Laporan ${esc(state.event.name)}</title>
+    <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View>
+    <w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->
+    <style>@page{size:A4;margin:2cm 1.8cm}
+    body{font-family:"Times New Roman",serif;font-size:12pt;color:#000}</style>
+    </head><body>${wordReportHtml(imgs)}</body></html>`;
   downloadBlob(new Blob(["\ufeff" + html], { type: "application/msword" }),
     fileBase() + ".doc");
-  toast("File Word diunduh.");
+  toast("File Word diunduh." + photoFailNote(failures));
 }
 
 /* PDF dibuat dari klon laporan khusus selebar A4 (794px) yang ditaruh
@@ -1272,7 +1439,7 @@ async function downloadPdf() {
   let wrap = null;
   const prevScrollY = window.scrollY;
   try {
-    const imgs = await imageDataUrls();
+    const { map: imgs, failures } = await imageDataUrls();
     wrap = document.createElement("div");
     wrap.id = "pdf-clone-wrap";
     wrap.setAttribute("aria-hidden", "true");
@@ -1316,7 +1483,8 @@ async function downloadPdf() {
       #pdf-clone .lampiran-grid{display:block}
       #pdf-clone figure.lampiran{display:inline-block;width:48%;vertical-align:top;
         margin:0 1% 16px 0;border:1px solid #bbb;border-radius:12px;padding:12px}
-      #pdf-clone .lampiran img{width:100%;max-height:340px;object-fit:contain;background:#fafafa}
+      #pdf-clone .lampiran img{width:100%;height:auto;display:block;background:#fafafa}
+      #pdf-clone .lampiran-missing{border:1px dashed #999;color:#555;padding:28px 10px;text-align:center}
       #pdf-clone .lampiran figcaption{font-size:.88rem;color:#555;margin-top:8px}
     </style><div id="pdf-clone">${reportHtml((p) => imgs[p] || "")}</div>`;
     document.body.appendChild(wrap);
@@ -1352,7 +1520,7 @@ async function downloadPdf() {
       pagebreak: { mode: ["css", "legacy"], before: ".page-break",
         avoid: ["tr", "h3", ".sign", ".sign-principal", "figure.lampiran"] },
     }).from(clone).save();
-    toast("File PDF diunduh.");
+    toast("File PDF diunduh." + photoFailNote(failures));
   } catch (e) {
     console.error(e);
     toast("PDF langsung gagal dibuat. Gunakan Cetak / Simpan PDF dari browser.");

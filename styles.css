@@ -123,3 +123,30 @@ figure.lampiran{margin:0}
 .photo-btn:active{transform:scale(.98)}
 .photo-input{display:none}
 .photo-chosen{margin:6px 0 0;min-height:1em}
+
+/* --- Tabel transaksi jadi kartu di HP (Ringkasan + Transaksi) --- */
+.lampiran-missing{border:1px dashed var(--line);border-radius:8px;color:var(--muted);
+  padding:28px 10px;text-align:center;background:#fafafa}
+@media (max-width:640px){
+  .txn-table,.txn-table tbody,.txn-table tr,.txn-table td{display:block;width:100%}
+  .txn-table thead{display:none}
+  .txn-table tr{border:1px solid var(--line);border-radius:12px;
+    padding:10px 12px;margin:0 0 10px;background:#fff}
+  .txn-table td{border:0;padding:2px 0}
+  .txn-table .txn-date{color:var(--muted);font-size:.82rem;white-space:nowrap}
+  .txn-table .txn-desc{font-weight:700;font-size:1rem;overflow-wrap:break-word}
+  .txn-table .txn-amount{text-align:left;font-size:1.05rem}
+  .txn-table .txn-proof{margin-top:6px}
+  .txn-table .txn-proof:empty{display:none}
+  .txn-table .thumb{width:64px;height:64px}
+  .txn-table .txn-actions{display:flex;gap:8px;margin-top:8px}
+  .txn-table .txn-actions .btn-ghost{flex:1;background:var(--panel2);
+    border-radius:999px;padding:10px 12px}
+  .report{padding:16px 12px}
+  .report-table{font-size:.8rem}
+  .report-table th,.report-table td{padding:5px 4px;overflow-wrap:break-word}
+  .kop{gap:10px}
+  .kop-logo{width:60px;height:60px}
+  .kop-spacer{display:none}
+  .kop-school{font-size:1.05rem}
+}
