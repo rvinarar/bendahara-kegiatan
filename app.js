@@ -386,7 +386,7 @@ function renderSetup() {
     <div class="hero">
       <h1>🌸 Bendahara Kegiatan</h1>
       <p>Uang masuk dan keluar kegiatan tercatat rapi, foto struk dan barang
-      menempel di tiap transaksi, laporan siap cetak sekali klik.</p>
+      menempel di tiap pengeluaran, laporan siap cetak sekali klik.</p>
     </div>
     <div class="card">
       <h2>Satu langkah penyiapan dulu ya</h2>
@@ -568,7 +568,11 @@ async function uploadPhoto(txnId, kind, file) {
 }
 async function refreshPhotoUrls() {
   const paths = [];
+  /* Lampiran foto hanya untuk pengeluaran. Foto lama yang terlanjur
+     ada di transaksi masuk tidak dimuat/ditampilkan lagi, tetapi
+     berkas dan kolomnya dibiarkan utuh (tidak dihapus diam-diam). */
   for (const t of state.txns) {
+    if (t.type !== "keluar") continue;
     if (t.receipt_path) paths.push(t.receipt_path);
     if (t.item_photo_path) paths.push(t.item_photo_path);
   }
@@ -609,6 +613,7 @@ async function uploadLogo(file) {
   return path;
 }
 function thumbs(t) {
+  if (t.type !== "keluar") return `<span class="muted">—</span>`;
   const parts = [];
   if (t.receipt_path && state.photoUrls[t.receipt_path])
     parts.push(`<a href="${state.photoUrls[t.receipt_path]}" target="_blank" rel="noopener"
@@ -617,7 +622,7 @@ function thumbs(t) {
     parts.push(`<a href="${state.photoUrls[t.item_photo_path]}" target="_blank" rel="noopener"
       title="Foto barang"><img class="thumb" src="${state.photoUrls[t.item_photo_path]}" alt="Barang"></a>`);
   return parts.length ? `<div class="thumbs">${parts.join("")}</div>`
-    : (t.type === "keluar" ? `<span class="badge warn">belum ada struk</span>` : "");
+    : `<span class="badge warn">belum ada struk</span>`;
 }
 
 /* ---------------- Tampilan utama ---------------- */
@@ -759,7 +764,9 @@ function downloadCsv() {
   for (const t of [...state.txns].reverse())
     rows.push([t.txn_date, t.type, t.description,
       t.quantity ?? "", t.unit_price ?? "", Number(t.amount),
-      t.note, t.receipt_path ? "ya" : "tidak", t.item_photo_path ? "ya" : "tidak"]);
+      t.note,
+      t.type === "keluar" && t.receipt_path ? "ya" : "tidak",
+      t.type === "keluar" && t.item_photo_path ? "ya" : "tidak"]);
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
@@ -833,28 +840,30 @@ function txnDialog(txn, presetType) {
       dan keduanya tampil di tabel rincian laporan.</p>` : ""}
       <label>Catatan (boleh kosong)</label>
       <input name="note" value="${esc(txn?.note || "")}" placeholder="Contoh: untuk 50 peserta">
-      <label>Foto struk / resi ${keluar ? "" : "(bila ada)"}</label>
+      ${keluar ? `<label>Foto struk / resi</label>
       ${txn?.receipt_path && state.photoUrls[txn.receipt_path]
         ? `<img class="photo-preview" src="${state.photoUrls[txn.receipt_path]}" alt="Struk saat ini">
            <label class="small"><input type="checkbox" name="del_receipt" style="width:auto"> Hapus foto struk ini</label>` : ""}
       ${photoPickerHtml("receipt")}
       <img class="photo-preview" id="preview-receipt" alt="Pratinjau foto struk" hidden>
-      <label>Foto barang pembelian ${keluar ? "" : "(bila ada)"}</label>
+      <label>Foto barang pembelian</label>
       ${txn?.item_photo_path && state.photoUrls[txn.item_photo_path]
         ? `<img class="photo-preview" src="${state.photoUrls[txn.item_photo_path]}" alt="Foto barang saat ini">
            <label class="small"><input type="checkbox" name="del_item" style="width:auto"> Hapus foto barang ini</label>` : ""}
       ${photoPickerHtml("item")}
       <img class="photo-preview" id="preview-item" alt="Pratinjau foto barang" hidden>
       <p class="muted small">Foto otomatis diperkecil sebelum diupload agar hemat kuota.
-      Foto hanya bisa dilihat anggota kegiatan ini.</p>
+      Foto hanya bisa dilihat anggota kegiatan ini.</p>` : ""}
       <div class="row" style="margin-top:14px">
         <button type="button" class="btn-soft" id="cancel">Batal</button>
         <button class="btn" id="save">Simpan</button>
       </div>
     </form>`;
   dlg.showModal();
-  bindPhotoPicker(dlg, "receipt");
-  bindPhotoPicker(dlg, "item");
+  if (keluar) {
+    bindPhotoPicker(dlg, "receipt");
+    bindPhotoPicker(dlg, "item");
+  }
   document.getElementById("cancel").onclick = () => dlg.close();
   const qtyEl = dlg.querySelector('[name="quantity"]');
   const priceEl = dlg.querySelector('[name="unit_price"]');
@@ -898,8 +907,11 @@ function txnDialog(txn, presetType) {
       row = saved.data;
       const patch = {};
       const removePaths = [];
-      for (const [field, kind, delName] of [
-          ["receipt", "struk", "del_receipt"], ["item", "barang", "del_item"]]) {
+      /* Uang masuk tanpa lampiran foto: tidak upload/hapus foto apa pun.
+         Bila transaksi masuk lama terlanjur berfoto, kolom dan berkasnya
+         dibiarkan utuh saat diedit (hanya tidak ditampilkan lagi). */
+      for (const [field, kind, delName] of keluar ? [
+          ["receipt", "struk", "del_receipt"], ["item", "barang", "del_item"]] : []) {
         const col = field === "receipt" ? "receipt_path" : "item_photo_path";
         const file = pickedPhoto(f, field);
         if (file && file.size > 0) {
@@ -1058,7 +1070,8 @@ function keluarTable(list) {
 function reportHtml(imgSrc) {
   const d = reportData();
   const t = totals();
-  const withPhotos = state.txns.filter((x) => x.receipt_path || x.item_photo_path);
+  const withPhotos = state.txns.filter((x) =>
+    x.type === "keluar" && (x.receipt_path || x.item_photo_path));
   let lampNo = 0;
   const lampiran = withPhotos.map((x) => {
     const figs = [];
@@ -1108,7 +1121,7 @@ function reportHtml(imgSrc) {
       <div class="sub">${esc(d.ev.name)}</div>
       <div class="lampiran-grid">${lampiran}</div>`
       : `<p class="muted" style="margin-top:24px">Belum ada foto lampiran.
-         Upload foto struk dan barang pada transaksi agar muncul di sini.</p>`}`;
+         Upload foto struk dan barang pada transaksi pengeluaran agar muncul di sini.</p>`}`;
 }
 
 function reportSettingsForm() {
@@ -1222,6 +1235,7 @@ async function imageDataUrls() {
   const paths = [];
   if (state.event.logo_path) paths.push(state.event.logo_path);
   for (const t of state.txns) {
+    if (t.type !== "keluar") continue;
     if (t.receipt_path) paths.push(t.receipt_path);
     if (t.item_photo_path) paths.push(t.item_photo_path);
   }
@@ -1521,6 +1535,7 @@ async function buildWordDocument(D, imgs) {
   const figs = [];
   let lampNo = 0;
   for (const x of state.txns) {
+    if (x.type !== "keluar") continue;
     for (const [path, label] of [[x.item_photo_path, "Foto barang"],
                                  [x.receipt_path, "Struk/resi"]]) {
       if (!path) continue;
@@ -1558,7 +1573,7 @@ async function buildWordDocument(D, imgs) {
         left: single("999999"), right: single("999999"),
         insideHorizontal: single("999999"), insideVertical: single("999999") }),
   ] : [para(run("Belum ada foto lampiran. Upload foto struk dan barang " +
-      "pada transaksi agar muncul di sini.", { size: 22, color: "555555" }),
+      "pada transaksi pengeluaran agar muncul di sini.", { size: 22, color: "555555" }),
       { spacing: { before: 480, after: 0 } })];
 
   return new D.Document({
@@ -1834,7 +1849,7 @@ function downloadExcel() {
   rows.push(["", "", "Total uang keluar", "", "", t.keluar]);
   rows.push(["", "", "Saldo akhir", "", "", t.saldo]);
   rows.push([]);
-  rows.push(["Catatan: lampiran foto barang dan struk tersedia di file PDF/Word laporan ini."]);
+  rows.push(["Catatan: lampiran foto barang dan struk pengeluaran tersedia di file PDF/Word laporan ini."]);
   rows.push([]);
   rows.push(["", "", "", "", "", (d.city ? d.city + ", " : "") + fmtDate(today())]);
   rows.push(["Ketua Panitia", "", "", "Bendahara Panitia"]);

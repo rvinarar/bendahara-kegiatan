@@ -1,7 +1,8 @@
 # 🌸 Bendahara Kegiatan
 
 Aplikasi web untuk **bendahara kegiatan/panitia**: catat uang masuk dan keluar,
-lampirkan **foto struk/resi** dan **foto barang pembelian** di tiap transaksi,
+lampirkan **foto struk/resi** dan **foto barang pembelian** pada transaksi
+pengeluaran (uang masuk tanpa lampiran foto),
 lalu cetak **laporan keuangan kegiatan** lengkap dengan lampiran fotonya.
 
 Aplikasi ini memakai **proyek Supabase yang sama** dengan
@@ -18,7 +19,8 @@ bisa melihat.
 - **Uang masuk / keluar** — tanggal, keterangan, nominal, catatan;
   total dan saldo kegiatan terhitung otomatis; peringatan pengeluaran yang
   belum ada foto struknya.
-- **Lampiran foto per transaksi** — foto struk/resi dan foto barang bisa
+- **Lampiran foto pengeluaran** — pada uang keluar saja (uang masuk tanpa
+  lampiran foto), foto struk/resi dan foto barang bisa
   diambil langsung dengan **kamera HP** (tombol 📷 Ambil foto) atau dipilih
   dari galeri, otomatis
   diperkecil di browser (maks ±1280px) agar hemat kuota, disimpan di bucket
@@ -36,7 +38,7 @@ bisa melihat.
   (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, blok tanda tangan ketua panitia, bendahara, dan
   "Mengetahui, Kepala Satuan SMP Islam Darussalam / Palangka Raya"
   yang dijaga utuh tidak terputus antarhalaman,
-  lalu lampiran foto barang dan struk
+  lalu lampiran foto barang dan struk pengeluaran
   berurutan bernomor mulai halaman baru (di PDF/Word; Excel berisi tabel dan tanda tangannya).
   Word diunduh sebagai file **.docx asli** (pustaka
   [docx](https://docx.js.org/) dimuat dari CDN hanya saat tombol Unduh Word
