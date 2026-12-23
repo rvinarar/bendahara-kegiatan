@@ -24,7 +24,10 @@ bisa melihat.
 - **Pengaturan laporan per kegiatan** — kop surat bawaan SMP Islam
   Darussalam Palangka Raya (yayasan, sekolah, NPNS, alamat, telepon/email,
   kota, nama kepala sekolah) yang bisa diedit/dikosongkan sekolah lain,
-  plus **logo kop** yang bisa diupload/diganti/dihapus, nama ketua panitia
+  plus **logo kop bawaan Darussalam yang otomatis tampil** (tertanam di
+  `app.js`, tanpa file gambar terpisah) dan bisa
+  diganti dengan upload logo sendiri (menghapus upload kembali ke logo
+  bawaan), nama ketua panitia
   dan bendahara. Hanya bendahara yang bisa mengubah.
 - **Laporan unduh PDF / Word / Excel** — kop surat berlogo, judul rincian
   pengeluaran kegiatan, tabel uang masuk dan pengeluaran
