@@ -561,6 +561,24 @@ function txnDialog(txn, presetType) {
 
 /* ---------------- Laporan: kop surat, rincian, tanda tangan ---------------- */
 const DOTS = "………………………………";
+/* Template bawaan kop SMP Islam Darussalam. Dipakai hanya bila kolomnya
+   belum pernah disimpan (null). Sekolah lain tinggal mengedit di form
+   Pengaturan laporan; kolom yang sengaja dikosongkan lalu disimpan
+   tersimpan sebagai string kosong ("") dan dihormati apa adanya. */
+const KOP_DEFAULTS = {
+  org_name: "YAYASAN PENDIDIKAN ISLAM DARUSSALAM",
+  school_name: "SMP ISLAM DARUSSALAM PALANGKA RAYA",
+  npsn: "69908128",
+  address: "Jl. G. Obos Komplek Islamic Center - Menteng - Jekan Raya - Palangka Raya 73111",
+  contact: "Telp: (0536) 4210527 SMS: 085387655495 Email: smpislamdarussalam.pky@gmail.com",
+  city: "Palangka Raya",
+  principal_name: "Isnawati Diah, S.Pd.I., Gr.",
+};
+const KOP_KEYS = Object.keys(KOP_DEFAULTS);
+function kopValue(ev, key) {
+  const v = ev ? ev[key] : null;
+  return v == null ? KOP_DEFAULTS[key] : String(v).trim();
+}
 function reportData() {
   const ev = state.event;
   const bendahara = state.members.find((m) => m.role === "bendahara");
@@ -568,15 +586,15 @@ function reportData() {
   const year = (ev.event_date || state.txns[0]?.txn_date || today()).slice(0, 4);
   return {
     ev, year,
-    org: (ev.org_name || "").trim(),
-    school: (ev.school_name || "").trim(),
-    npsn: (ev.npsn || "").trim(),
-    address: (ev.address || "").trim(),
-    contact: (ev.contact || "").trim(),
+    org: kopValue(ev, "org_name"),
+    school: kopValue(ev, "school_name"),
+    npsn: kopValue(ev, "npsn"),
+    address: kopValue(ev, "address"),
+    contact: kopValue(ev, "contact"),
     chair: (ev.chair_name || "").trim() || ketua?.display_name || "",
-    principal: (ev.principal_name || "").trim(),
+    principal: kopValue(ev, "principal_name"),
     treasurer: (ev.treasurer_name || "").trim() || bendahara?.display_name || "",
-    city: (ev.city || "").trim(),
+    city: kopValue(ev, "city"),
     masuk: state.txns.filter((x) => x.type === "masuk"),
     keluar: state.txns.filter((x) => x.type === "keluar"),
   };
@@ -710,25 +728,27 @@ function reportSettingsForm() {
     <input name="${name}" value="${esc(value || "")}" placeholder="${esc(placeholder)}"></div>`;
   return `<div class="card no-print">
     <h2 style="margin-top:0">Pengaturan laporan</h2>
-    <p class="muted">Isi sekali, kop surat dan tanda tangan laporan mengikuti.
-    Semua boleh kosong; nama yang kosong tampil sebagai garis titik-titik
-    untuk diisi tangan, atau memakai nama anggota bila ada.</p>
+    <p class="muted">Kop surat bawaan adalah kop SMP Islam Darussalam.
+    Sekolah lain tinggal mengganti isinya di sini, termasuk mengosongkan
+    kolom yang tidak dipakai, lalu Simpan. Nama ketua panitia/bendahara
+    yang kosong tampil sebagai garis titik-titik untuk diisi tangan,
+    atau memakai nama anggota bila ada.</p>
     <form id="report-settings">
       <div class="row">
-        ${field("Nama yayasan (opsional)", "org_name", ev.org_name, "Contoh: Yayasan Pendidikan Islam Darussalam")}
-        ${field("Nama sekolah / instansi", "school_name", ev.school_name, "Contoh: SMP Islam Darussalam Palangka Raya")}
+        ${field("Nama yayasan (opsional)", "org_name", kopValue(ev, "org_name"), "Nama yayasan")}
+        ${field("Nama sekolah / instansi", "school_name", kopValue(ev, "school_name"), "Nama sekolah / instansi")}
       </div>
       <div class="row">
-        ${field("NPSN (opsional)", "npsn", ev.npsn, "Contoh: 69900128")}
-        ${field("Kota untuk tanda tangan", "city", ev.city, "Contoh: Palangka Raya")}
+        ${field("NPSN (opsional)", "npsn", kopValue(ev, "npsn"), "NPSN")}
+        ${field("Kota untuk tanda tangan", "city", kopValue(ev, "city"), "Kota")}
       </div>
-      ${field("Alamat (opsional)", "address", ev.address, "Alamat sekolah")}
-      ${field("Telepon / email (opsional)", "contact", ev.contact, "Contoh: Telp. (0536) … Email: …")}
+      ${field("Alamat (opsional)", "address", kopValue(ev, "address"), "Alamat sekolah")}
+      ${field("Telepon / email (opsional)", "contact", kopValue(ev, "contact"), "Telp. … Email: …")}
       <div class="row">
         ${field("Nama ketua panitia", "chair_name", ev.chair_name, ketua?.display_name || "Nama ketua panitia")}
         ${field("Nama bendahara", "treasurer_name", ev.treasurer_name, bendahara?.display_name || "Nama bendahara")}
       </div>
-      ${field("Nama kepala sekolah", "principal_name", ev.principal_name, "Nama kepala sekolah")}
+      ${field("Nama kepala sekolah", "principal_name", kopValue(ev, "principal_name"), "Nama kepala sekolah")}
       <label>Logo kop surat (gambar, boleh kosong)</label>
       ${state.logoUrl ? `<img class="logo-preview" src="${state.logoUrl}" alt="Logo kop saat ini">
         <label class="small"><input type="checkbox" name="del_logo" style="width:auto"> Hapus logo ini</label>` : ""}
@@ -751,8 +771,10 @@ function bindReportSettings() {
     btn.disabled = true; btn.textContent = "Menyimpan…";
     try {
       const patch = {};
-      for (const k of ["org_name","school_name","npsn","address","contact",
-                       "chair_name","principal_name","treasurer_name","city"])
+      /* Kolom kop/kepala sekolah: kosong disimpan sebagai "" agar
+         dibedakan dari belum pernah disimpan (null = pakai bawaan). */
+      for (const k of KOP_KEYS) patch[k] = f.get(k).trim();
+      for (const k of ["chair_name","treasurer_name"])
         patch[k] = f.get(k).trim() || null;
       const oldLogo = state.event.logo_path || null;
       const logoFile = f.get("logo");

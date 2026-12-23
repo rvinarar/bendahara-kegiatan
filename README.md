@@ -21,10 +21,11 @@ bisa melihat.
 - **Lampiran foto per transaksi** — foto struk/resi dan foto barang, otomatis
   diperkecil di browser (maks ±1280px) agar hemat kuota, disimpan di bucket
   privat dan ditampilkan lewat tautan bertanda tangan (signed URL).
-- **Pengaturan laporan per kegiatan** — kop surat (nama yayasan, sekolah,
-  NPSN, alamat, telepon/email) plus **logo kop** yang bisa diupload/diganti/
-  dihapus, nama ketua panitia, kepala sekolah, bendahara, dan kota tanda
-  tangan. Hanya bendahara yang bisa mengubah.
+- **Pengaturan laporan per kegiatan** — kop surat bawaan SMP Islam
+  Darussalam Palangka Raya (yayasan, sekolah, NPSN, alamat, telepon/email,
+  kota, nama kepala sekolah) yang bisa diedit/dikosongkan sekolah lain,
+  plus **logo kop** yang bisa diupload/diganti/dihapus, nama ketua panitia
+  dan bendahara. Hanya bendahara yang bisa mengubah.
 - **Laporan unduh PDF / Word / Excel** — kop surat berlogo, judul rincian
   pengeluaran kegiatan, tabel uang masuk dan pengeluaran
   (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, pengeluaran
