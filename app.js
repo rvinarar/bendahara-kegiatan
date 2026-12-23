@@ -1808,74 +1808,341 @@ async function downloadPdf() {
   }
 }
 
-function downloadExcel() {
-  if (!window.XLSX) {
-    toast("Pembuat Excel belum termuat. Coba lagi sebentar, atau unduh CSV di menu Transaksi.");
-    return;
+/* Excel asli (.xlsx) memakai ExcelJS dari CDN, dimuat hanya saat
+   tombol Unduh Excel ditekan. Pustaka SheetJS gratis yang dipakai
+   sebelumnya tidak mendukung gaya sel maupun gambar, sehingga kop
+   tanpa logo, tabel tanpa garis, dan blok tanda tangan menyebar.
+   ExcelJS mendukung logo tertanam, arsiran, garis, lebar kolom,
+   format angka, dan pengaturan cetak A4. */
+const EXCELJS_CDN = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+let excelLibPromise = null;
+function loadExcelLib() {
+  if (window.ExcelJS && window.ExcelJS.Workbook)
+    return Promise.resolve(window.ExcelJS);
+  if (!excelLibPromise) {
+    excelLibPromise = new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = EXCELJS_CDN;
+      el.onload = () => window.ExcelJS && window.ExcelJS.Workbook
+        ? resolve(window.ExcelJS)
+        : reject(new Error("Pustaka Excel tidak tersedia"));
+      el.onerror = () => reject(new Error("Pustaka Excel gagal dimuat"));
+      setTimeout(() => reject(new Error("Pustaka Excel lama dimuat")), 20000);
+      document.head.appendChild(el);
+    }).catch((e) => { excelLibPromise = null; throw e; });
   }
+  return excelLibPromise;
+}
+/* Logo kop sebagai data URL untuk disematkan ke Excel. Logo bawaan
+   sudah data URI; logo upload diambil dari Storage (jalur utama
+   terautentikasi, cadangan signed URL) dan diperiksa benar-benar
+   gambar. Format webp diubah ke PNG karena Excel tidak mendukungnya. */
+async function logoDataUrl() {
+  const path = state.event.logo_path;
+  if (!path) return DEFAULT_LOGO_SRC;
+  await refreshPhotoUrls();
+  let blob = null;
+  try {
+    const { data, error } = await sb.storage.from(BUCKET).download(path);
+    if (!error && data && /^image\//.test(data.type || "")) blob = data;
+  } catch { /* lanjut ke cadangan signed URL */ }
+  if (!blob && state.photoUrls[path]) {
+    try {
+      const res = await fetch(state.photoUrls[path]);
+      if (res.ok) {
+        const b = await res.blob();
+        if (/^image\//.test(b.type || "")) blob = b;
+      }
+    } catch { /* logo kosong, kop teks tetap tampil */ }
+  }
+  if (!blob) return "";
+  if (/webp/.test(blob.type)) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const canvas = document.createElement("canvas");
+      canvas.width = bmp.width; canvas.height = bmp.height;
+      canvas.getContext("2d").drawImage(bmp, 0, 0);
+      return canvas.toDataURL("image/png");
+    } catch { return ""; }
+  }
+  return new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = () => resolve("");
+    r.readAsDataURL(blob);
+  });
+}
+
+async function buildExcelWorkbook(E, logoSrc) {
   const d = reportData();
   const t = totals();
-  const rows = [];
-  const center = (v) => rows.push([v]);
-  if (d.org) center(d.org.toUpperCase());
-  if (d.school) center(d.school.toUpperCase());
-  if (d.npsn) center("NPNS: " + d.npsn);
-  if (d.address) center(d.address);
-  if (d.contact) center(d.contact);
-  rows.push([]);
-  center(`RINCIAN PENGELUARAN KEGIATAN ${d.ev.name.toUpperCase()}`);
-  if (d.school) center(d.school.toUpperCase());
-  center(`TAHUN ${d.year}`);
-  rows.push([]);
-  const table = (title, list, withQty) => {
-    rows.push([title]);
-    rows.push(withQty ? ["No", "Tanggal", "Uraian", "Jumlah", "Harga", "Total"]
-                      : ["No", "Tanggal", "Uraian", "", "", "Total"]);
-    list.forEach((x, i) => {
-      const { q, p } = qtyPrice(x);
-      rows.push([i + 1, fmtDate(x.txn_date),
-        x.description + (x.note ? ` (${x.note})` : ""),
-        withQty ? (q ?? "") : "", withQty ? (p ?? "") : "",
-        Number(x.amount)]);
-    });
-    rows.push(["", "", withQty ? "Total pengeluaran" : "Total uang masuk", "", "",
-      list.reduce((s, x) => s + Number(x.amount), 0)]);
-    rows.push([]);
+  const wb = new E.Workbook();
+  wb.creator = "Bendahara Kegiatan";
+  wb.title = "Rincian Pengeluaran Kegiatan " + d.ev.name;
+  const ws = wb.addWorksheet("Rincian Pengeluaran", {
+    pageSetup: {
+      paperSize: 9, /* A4 */
+      orientation: "portrait",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      horizontalCentered: true,
+      margins: { left: 0.45, right: 0.45, top: 0.5, bottom: 0.5,
+                 header: 0.3, footer: 0.3 },
+    },
+  });
+  ws.columns = [
+    { width: 7 },   /* No */
+    { width: 19 },  /* Tanggal */
+    { width: 38 },  /* Uraian */
+    { width: 12 },  /* Jumlah */
+    { width: 17 },  /* Harga */
+    { width: 19 },  /* Total */
+  ];
+  const FONT = "Calibri";
+  const thin = { style: "thin", color: { argb: "FF999999" } };
+  const cellBorders = { top: thin, left: thin, bottom: thin, right: thin };
+  const headerFill = { type: "pattern", pattern: "solid",
+    fgColor: { argb: "FFEEEEEE" } };
+  const totalFill = { type: "pattern", pattern: "solid",
+    fgColor: { argb: "FFF5F5F5" } };
+  const RP_FMT = '"Rp"#,##0;-"Rp"#,##0';
+  let row = 0;
+  const put = (r, c, value, o = {}) => {
+    const cell = ws.getCell(r, c);
+    cell.value = value;
+    cell.font = { name: FONT, size: o.size || 11, bold: !!o.bold,
+      italic: !!o.italic,
+      color: o.color ? { argb: o.color } : undefined };
+    cell.alignment = { horizontal: o.align || "left",
+      vertical: "middle", wrapText: !!o.wrap };
+    if (o.fill) cell.fill = o.fill;
+    if (o.border) cell.border = o.border;
+    if (o.numFmt) cell.numFmt = o.numFmt;
+    return cell;
   };
-  table("Rincian Uang Masuk", d.masuk, false);
-  table("Rincian Pengeluaran", d.keluar, true);
-  rows.push(["Ringkasan"]);
-  rows.push(["", "", "Total uang masuk", "", "", t.masuk]);
-  rows.push(["", "", "Total uang keluar", "", "", t.keluar]);
-  rows.push(["", "", "Saldo akhir", "", "", t.saldo]);
-  rows.push([]);
-  rows.push(["Catatan: lampiran foto barang dan struk pengeluaran tersedia di file PDF/Word laporan ini."]);
-  rows.push([]);
-  rows.push(["", "", "", "", "", (d.city ? d.city + ", " : "") + fmtDate(today())]);
-  rows.push(["Ketua Panitia", "", "", "Bendahara Panitia"]);
-  rows.push([], [], []);
-  rows.push([d.chair || DOTS, "", "", d.treasurer || DOTS]);
-  rows.push([]);
-  rows.push(["", "", "Mengetahui,"]);
-  for (const line of principalTitleLines(d.school))
-    rows.push(["", "", line]);
-  rows.push([], [], []);
-  rows.push(["", "", d.principal || DOTS]);
-
-  const ws = window.XLSX.utils.aoa_to_sheet(rows);
-  ws["!cols"] = [{ wch: 8 }, { wch: 20 }, { wch: 48 }, { wch: 12 }, { wch: 18 }, { wch: 20 }];
-  const range = window.XLSX.utils.decode_range(ws["!ref"]);
-  for (let r = range.s.r; r <= range.e.r; r++) {
-    for (const c of [3, 4, 5]) {
-      const cell = ws[window.XLSX.utils.encode_cell({ r, c })];
-      if (cell && typeof cell.v === "number")
-        cell.z = c === 3 ? '#,##0.##' : '"Rp"#,##0';
+  const merged = (r, c1, c2, value, o = {}) => {
+    ws.mergeCells(r, c1, r, c2);
+    const cell = put(r, c1, value, o);
+    if (o.border || o.fill) {
+      for (let c = c1 + 1; c <= c2; c++) {
+        const extra = ws.getCell(r, c);
+        if (o.border) extra.border = o.border;
+        if (o.fill) extra.fill = o.fill;
+      }
     }
+    return cell;
+  };
+  const borderRow = (r, c1 = 1, c2 = 6) => {
+    for (let c = c1; c <= c2; c++) ws.getCell(r, c).border = cellBorders;
+  };
+
+  /* --- Kop surat: logo kiri, teks tengah, garis ganda di bawah --- */
+  const kopLines = [
+    d.org ? { text: d.org.toUpperCase(), size: 13, bold: true, h: 19 } : null,
+    d.school ? { text: d.school.toUpperCase(), size: 16, bold: true,
+      color: "FF1A56A8", h: 24 } : null,
+    d.npsn ? { text: "NPNS: " + d.npsn, size: 10, h: 15 } : null,
+    d.address ? { text: d.address, size: 10, h: 15 } : null,
+    d.contact ? { text: d.contact, size: 10, h: 15 } : null,
+  ].filter(Boolean);
+  kopLines.forEach((line, i) => {
+    row++;
+    ws.getRow(row).height = line.h;
+    merged(row, 2, 6, line.text,
+      { align: "center", wrap: true, size: line.size,
+        bold: line.bold, color: line.color });
+  });
+  if (!kopLines.length) { row++; ws.getRow(row).height = 15; }
+  const kopBottom = { style: "double", color: { argb: "FF000000" } };
+  for (let c = 1; c <= 6; c++)
+    ws.getCell(row, c).border = { bottom: kopBottom };
+  const parsedLogo = dataUrlBytes(logoSrc);
+  if (parsedLogo) {
+    const { w, h } = await imageNaturalSize(logoSrc);
+    const scale = Math.min(84 / w, 84 / h, 1);
+    const imageId = wb.addImage({
+      base64: logoSrc.split(",")[1],
+      extension: parsedLogo.type === "jpeg" ? "jpeg" : parsedLogo.type,
+    });
+    ws.addImage(imageId, {
+      tl: { col: 0, row: 0 },
+      ext: { width: Math.max(1, Math.round(w * scale)),
+             height: Math.max(1, Math.round(h * scale)) },
+    });
   }
-  const wb = window.XLSX.utils.book_new();
-  window.XLSX.utils.book_append_sheet(wb, ws, "Rincian Pengeluaran");
-  window.XLSX.writeFile(wb, fileBase() + ".xlsx");
-  toast("File Excel diunduh.");
+
+  /* --- Judul --- */
+  row += 2;
+  ws.getRow(row).height = 21;
+  merged(row, 1, 6, "RINCIAN PENGELUARAN KEGIATAN " + d.ev.name.toUpperCase(),
+    { align: "center", wrap: true, size: 14, bold: true });
+  if (d.school) {
+    row++;
+    merged(row, 1, 6, d.school.toUpperCase(),
+      { align: "center", wrap: true, size: 12, bold: true });
+  }
+  row++;
+  merged(row, 1, 6, "TAHUN " + d.year,
+    { align: "center", size: 12, bold: true });
+  if (d.ev.description || d.ev.event_date || d.ev.location) {
+    row++;
+    merged(row, 1, 6,
+      `${d.ev.description || ""}` +
+      `${d.ev.event_date ? " · " + fmtDate(d.ev.event_date) : ""}` +
+      `${d.ev.location ? " · " + d.ev.location : ""}`,
+      { align: "center", wrap: true, size: 11, color: "FF444444" });
+  }
+
+  const heading = (text) => {
+    row += 2;
+    ws.getRow(row).height = 19;
+    merged(row, 1, 6, text, { size: 12, bold: true });
+  };
+  const descText = (x) => x.description + (x.note ? "\n" + x.note : "");
+  const descHeight = (x) => {
+    const lines = Math.ceil(descText(x).length / 38) +
+      (x.note ? 1 : 0);
+    return Math.max(18, lines * 15);
+  };
+
+  /* --- Rincian Uang Masuk --- */
+  heading("Rincian Uang Masuk");
+  row++;
+  ws.getRow(row).height = 19;
+  put(row, 1, "No", { bold: true, align: "center", fill: headerFill });
+  put(row, 2, "Tanggal", { bold: true, fill: headerFill });
+  merged(row, 3, 5, "Uraian", { bold: true, fill: headerFill });
+  put(row, 6, "Total", { bold: true, align: "right", fill: headerFill });
+  borderRow(row);
+  if (d.masuk.length) {
+    d.masuk.forEach((x, i) => {
+      row++;
+      ws.getRow(row).height = descHeight(x);
+      put(row, 1, i + 1, { align: "center" });
+      put(row, 2, fmtDate(x.txn_date), { wrap: true });
+      merged(row, 3, 5, descText(x), { wrap: true });
+      put(row, 6, Number(x.amount), { align: "right", numFmt: RP_FMT });
+      borderRow(row);
+    });
+  } else {
+    row++;
+    merged(row, 1, 5, "Belum ada catatan uang masuk.",
+      { color: "FF555555" });
+    borderRow(row);
+  }
+  row++;
+  merged(row, 1, 5, "Total uang masuk", { bold: true, fill: totalFill });
+  put(row, 6, d.masuk.reduce((s, x) => s + Number(x.amount), 0),
+    { bold: true, align: "right", fill: totalFill, numFmt: RP_FMT });
+  borderRow(row);
+
+  /* --- Rincian Pengeluaran --- */
+  heading("Rincian Pengeluaran");
+  row++;
+  ws.getRow(row).height = 19;
+  ["No", "Tanggal", "Uraian", "Jumlah", "Harga", "Total"].forEach((label, i) =>
+    put(row, i + 1, label, { bold: true, fill: headerFill,
+      align: i === 0 ? "center" : i >= 3 ? "right" : "left" }));
+  borderRow(row);
+  if (d.keluar.length) {
+    d.keluar.forEach((x, i) => {
+      const { q, p } = qtyPrice(x);
+      row++;
+      ws.getRow(row).height = descHeight(x);
+      put(row, 1, i + 1, { align: "center" });
+      put(row, 2, fmtDate(x.txn_date), { wrap: true });
+      put(row, 3, descText(x), { wrap: true });
+      if (q == null) put(row, 4, "—", { align: "right" });
+      else put(row, 4, q, { align: "right", numFmt: "#,##0.##" });
+      if (!p) put(row, 5, "—", { align: "right" });
+      else put(row, 5, p, { align: "right", numFmt: RP_FMT });
+      put(row, 6, Number(x.amount), { align: "right", numFmt: RP_FMT });
+      borderRow(row);
+    });
+  } else {
+    row++;
+    merged(row, 1, 6, "Belum ada catatan pengeluaran.",
+      { color: "FF555555" });
+    borderRow(row);
+  }
+  row++;
+  merged(row, 1, 5, "Total pengeluaran", { bold: true, fill: totalFill });
+  put(row, 6, d.keluar.reduce((s, x) => s + Number(x.amount), 0),
+    { bold: true, align: "right", fill: totalFill, numFmt: RP_FMT });
+  borderRow(row);
+
+  /* --- Ringkasan --- */
+  heading("Ringkasan");
+  [["Total uang masuk", t.masuk, false],
+   ["Total uang keluar", t.keluar, false],
+   ["Saldo akhir", t.saldo, true]].forEach(([label, value, bold]) => {
+    row++;
+    merged(row, 1, 5, label,
+      { bold, fill: bold ? totalFill : undefined });
+    put(row, 6, value, { bold, align: "right",
+      fill: bold ? totalFill : undefined, numFmt: RP_FMT });
+    borderRow(row);
+  });
+
+  row += 2;
+  ws.getRow(row).height = 30;
+  merged(row, 1, 6,
+    "Catatan: lampiran foto barang dan struk pengeluaran tersedia " +
+    "di file PDF/Word laporan ini.",
+    { italic: true, wrap: true, size: 10, color: "FF555555" });
+
+  /* --- Blok tanda tangan utuh --- */
+  row += 2;
+  merged(row, 4, 6, (d.city ? d.city + ", " : "") + fmtDate(today()),
+    { align: "right", size: 12 });
+  row++;
+  merged(row, 1, 3, "Ketua Panitia", { align: "center", size: 12 });
+  merged(row, 4, 6, "Bendahara Panitia", { align: "center", size: 12 });
+  row += 4;
+  merged(row, 1, 3, d.chair || DOTS,
+    { align: "center", size: 12, bold: true });
+  merged(row, 4, 6, d.treasurer || DOTS,
+    { align: "center", size: 12, bold: true });
+  row += 2;
+  merged(row, 1, 6, "Mengetahui,", { align: "center", size: 12 });
+  for (const line of principalTitleLines(d.school)) {
+    row++;
+    merged(row, 1, 6, line, { align: "center", size: 12 });
+  }
+  row += 4;
+  merged(row, 1, 6, d.principal || DOTS,
+    { align: "center", size: 12, bold: true });
+
+  ws.pageSetup.printArea = `A1:F${row}`;
+  ws.pageSetup.printTitlesRow = "1:5";
+  ws.sheetProperties = { ...(ws.sheetProperties || {}),
+    pageSetUpPr: { fitToPage: true } };
+  return wb;
+}
+
+async function downloadExcel() {
+  const btn = document.getElementById("dl-excel");
+  if (btn) { btn.disabled = true; btn.textContent = "Menyiapkan Excel…"; }
+  toast("Menyiapkan file Excel…");
+  try {
+    let E;
+    try {
+      E = await loadExcelLib();
+    } catch {
+      toast("Pembuat Excel gagal dimuat (periksa koneksi internet). " +
+        "Silakan gunakan Unduh PDF atau Word untuk laporan yang sama.");
+      return;
+    }
+    const wb = await buildExcelWorkbook(E, await logoDataUrl());
+    const buffer = await wb.xlsx.writeBuffer();
+    downloadBlob(new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }), fileBase() + ".xlsx");
+    toast("File Excel diunduh.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Unduh Excel"; }
+  }
 }
 
 function renderReport() {
@@ -1897,7 +2164,8 @@ function renderReport() {
   document.getElementById("dl-pdf").onclick = downloadPdf;
   document.getElementById("dl-word").onclick = () =>
     downloadWord().catch(fail);
-  document.getElementById("dl-excel").onclick = downloadExcel;
+  document.getElementById("dl-excel").onclick = () =>
+    downloadExcel().catch(fail);
   document.getElementById("print").onclick = () => window.print();
 }
 

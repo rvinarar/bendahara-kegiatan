@@ -43,6 +43,12 @@ bisa melihat.
   Word diunduh sebagai file **.docx asli** (pustaka
   [docx](https://docx.js.org/) dimuat dari CDN hanya saat tombol Unduh Word
   ditekan; bila gagal dimuat, aplikasi memberi tahu dan menyarankan PDF).
+  Excel diunduh sebagai file **.xlsx berformat** (pustaka
+  [ExcelJS](https://github.com/exceljs/exceljs) dimuat dari CDN hanya saat
+  tombol Unduh Excel ditekan) lengkap dengan kop berlogo, tabel bergaris
+  berarsir, angka Rp berformat ribuan, blok tanda tangan, dan pengaturan
+  cetak A4 muat lebar satu halaman; bila gagal dimuat, aplikasi memberi
+  tahu dan menyarankan PDF/Word.
   Foto lampiran disematkan langsung ke file PDF/Word; bila ada foto yang
   gagal dimuat, lampirannya ditandai jelas dan aplikasi memberi tahu
   untuk mengunduh ulang. Tabel transaksi tampil sebagai kartu di HP
