@@ -34,8 +34,12 @@ bisa melihat.
 - **Laporan unduh PDF / Word / Excel** — kop surat berlogo, judul rincian
   pengeluaran kegiatan, tabel uang masuk dan pengeluaran
   (No, Tanggal, Uraian, Jumlah, Harga, Total), ringkasan saldo, blok tanda tangan ketua panitia, bendahara, dan
-  "Mengetahui, Kepala Sekolah", lalu lampiran foto barang dan struk
-  berurutan bernomor (di PDF/Word; Excel berisi tabel dan tanda tangannya).
+  "Mengetahui, Kepala Sekolah" yang dijaga utuh tidak terputus antarhalaman,
+  lalu lampiran foto barang dan struk
+  berurutan bernomor mulai halaman baru (di PDF/Word; Excel berisi tabel dan tanda tangannya).
+  Word diunduh sebagai file **.docx asli** (pustaka
+  [docx](https://docx.js.org/) dimuat dari CDN hanya saat tombol Unduh Word
+  ditekan; bila gagal dimuat, aplikasi memberi tahu dan menyarankan PDF).
   Foto lampiran disematkan langsung ke file PDF/Word; bila ada foto yang
   gagal dimuat, lampirannya ditandai jelas dan aplikasi memberi tahu
   untuk mengunduh ulang. Tabel transaksi tampil sebagai kartu di HP

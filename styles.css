@@ -91,7 +91,8 @@ ol.steps li{margin:8px 0;line-height:1.55}
 .report-subtitle{text-align:center;font-weight:700}
 .report-table th,.report-table td{border:1px solid #cbb8b2}
 .report-table th{background:#fdf1ec;color:#4a2c33}
-.sign-date{text-align:right;margin-top:36px}
+.sign-block{margin-top:36px;break-inside:avoid;page-break-inside:avoid}
+.sign-date{text-align:right;margin-top:0}
 .sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:10px;text-align:center}
 .sign .space{height:72px}
 .sign-principal{text-align:center;margin-top:30px}
@@ -110,6 +111,7 @@ figure.lampiran{margin:0}
   .kop-school{color:#1a56a8;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .report-table th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .page-break{break-before:page}
+  .sign-block{break-inside:avoid;page-break-inside:avoid}
   .lampiran-grid{grid-template-columns:1fr 1fr}
 }
 
