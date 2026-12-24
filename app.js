@@ -1113,8 +1113,8 @@ function reportHtml(imgSrc) {
     <div class="sign-block">
       <div class="sign-date">${d.city ? esc(d.city) + ", " : ""}${fmtDate(today())}</div>
       <div class="sign">
-        <div>Ketua Panitia<div class="space"></div>${signName(d.chair)}</div>
-        <div>Bendahara Panitia<div class="space"></div>${signName(d.treasurer)}</div>
+        <div><br>Ketua Panitia<div class="space"></div>${signName(d.chair)}</div>
+        <div>Dibuat oleh,<br>Bendahara Panitia<div class="space"></div>${signName(d.treasurer)}</div>
       </div>
       <div class="sign-principal">
         <div>Mengetahui,<br>${principalTitleLines(d.school).map(esc).join("<br>")}
@@ -1501,7 +1501,8 @@ async function buildWordDocument(D, imgs) {
   /* --- Blok tanda tangan utuh: satu tabel tanpa garis, keepNext
      berantai di semua paragraf kecuali nama terakhir, agar Ketua,
      Bendahara, dan Mengetahui tidak terputus antarhalaman. --- */
-  const signCell = (role, name) => cell([
+  const signCell = (role, name, lead = "") => cell([
+    center(run(lead, { size: 24 }), { keepNext: true, keepLines: true }),
     center(run(role, { size: 24 }), { keepNext: true, keepLines: true }),
     center(run(name || DOTS, { bold: true, size: 24 }),
       { spacing: { before: 900, after: 0 },
@@ -1519,7 +1520,7 @@ async function buildWordDocument(D, imgs) {
     new D.TableRow({
       cantSplit: true,
       children: [signCell("Ketua Panitia", d.chair),
-                 signCell("Bendahara Panitia", d.treasurer)],
+                 signCell("Bendahara Panitia", d.treasurer, "Dibuat oleh,")],
     }),
     new D.TableRow({
       cantSplit: true,
@@ -1805,9 +1806,9 @@ async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
       #pdf-clone .sign-date{text-align:right;margin-top:0}
       #pdf-clone .sign{display:flex;gap:24px;margin-top:10px;text-align:center}
       #pdf-clone .sign>div{flex:1}
-      #pdf-clone .sign .space{height:72px}
+      #pdf-clone .sign .space{height:60px}
       #pdf-clone .sign-principal{text-align:center;margin-top:30px}
-      #pdf-clone .sign-principal .space{height:72px}
+      #pdf-clone .sign-principal .space{height:60px}
       #pdf-clone .page-break{height:1px;break-before:page;page-break-before:always}
       #pdf-clone .lampiran-grid{display:block}
       #pdf-clone figure.lampiran{display:inline-block;width:48%;vertical-align:top;
@@ -2154,6 +2155,8 @@ async function buildExcelWorkbook(E, logoSrc) {
   row += 2;
   merged(row, 4, 6, (d.city ? d.city + ", " : "") + fmtDate(today()),
     { align: "right", size: 12 });
+  row++;
+  merged(row, 4, 6, "Dibuat oleh,", { align: "center", size: 12 });
   row++;
   merged(row, 1, 3, "Ketua Panitia", { align: "center", size: 12 });
   merged(row, 4, 6, "Bendahara Panitia", { align: "center", size: 12 });
