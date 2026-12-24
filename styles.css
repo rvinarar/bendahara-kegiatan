@@ -152,3 +152,10 @@ figure.lampiran{margin:0}
   .kop-spacer{display:none}
   .kop-school{font-size:1.05rem}
 }
+
+
+/* --- Rincian Honor --- */
+@media (max-width:640px){
+  .honor-list{font-size:.85rem}
+  .honor-list th:nth-child(3),.honor-list td:nth-child(3){display:none}
+}

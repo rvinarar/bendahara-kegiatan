@@ -53,6 +53,13 @@ bisa melihat.
   gagal dimuat, lampirannya ditandai jelas dan aplikasi memberi tahu
   untuk mengunduh ulang. Tabel transaksi tampil sebagai kartu di HP
   agar tidak melebar keluar layar.
+- **Rincian Honor** — menu **Honor** per kegiatan: daftar penerima honor
+  panitia (nama, jabatan kepanitiaan, nominal, catatan) dengan total honor
+  terhitung otomatis. Isi cepat: tambah banyak nama sekaligus (satu nama
+  per baris) dengan jabatan dan nominal bawaan, plus pola nominal per
+  jabatan (Ketua/Sekretaris/Bendahara/Anggota) yang diterapkan ke daftar.
+  Bendahara bisa menambah/mengubah/menghapus, ketua hanya melihat. Honor
+  hanya rincian — tidak mengubah transaksi, laporan, maupun saldo.
 - **Ekspor CSV**, pencarian/filter transaksi, jejak perubahan otomatis.
 - **Bot WhatsApp (opsional)** — bendahara mencatat lewat chat WA resmi
   (Meta Cloud API): foto struk ber-caption `keluar 177rb Konsumsi rapat`,
@@ -84,7 +91,12 @@ bisa melihat.
    [`supabase/tambah-pengaturan-laporan.sql`](supabase/tambah-pengaturan-laporan.sql)
    di SQL Editor yang sama (hanya menambah kolom kop/tanda tangan/logo dan
    jumlah/harga satuan, data tidak berubah).
-6. Bila perlu, tambahkan alamat Pages aplikasi ini ke Supabase
+6. Instalasi lama: jalankan sekali
+   [`supabase/tambah-honor.sql`](supabase/tambah-honor.sql) di SQL Editor
+   yang sama untuk mengaktifkan menu **Honor** (satu tabel penerima honor
+   per kegiatan; tanpa ini menu Honor menampilkan petunjuk pemasangannya
+   dan menu lain tetap jalan).
+7. Bila perlu, tambahkan alamat Pages aplikasi ini ke Supabase
    Authentication → URL Configuration → Redirect URLs, agar tautan konfirmasi
    email pendaftaran mengarah ke aplikasi yang benar.
 

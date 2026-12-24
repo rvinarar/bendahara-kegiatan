@@ -349,6 +349,7 @@ const logoKey = (ev) => (ev && ev.logo_path) || DEFAULT_LOGO_KEY;
 const state = {
   user: null, profile: null, memberships: [], event: null, role: null,
   txns: [], members: [], invites: [], audit: [], photoUrls: {}, logoUrl: "",
+  honors: [], honorAvailable: true,
   waLink: null, waAvailable: true,
   tab: "ringkasan", authMode: "masuk", busy: false,
   filterType: "semua", filterText: "",
@@ -633,7 +634,7 @@ function render() {
   $app.innerHTML = `
     ${topbar()}
     <div class="tabs">
-      ${[["ringkasan","Ringkasan"],["transaksi","Transaksi"],["laporan","Laporan"],["tim","Tim"]]
+      ${[["ringkasan","Ringkasan"],["transaksi","Transaksi"],["honor","Honor"],["laporan","Laporan"],["tim","Tim"]]
         .map(([k, label]) =>
         `<button class="tab ${state.tab === k ? "active" : ""}" data-tab="${k}">${label}</button>`).join("")}
     </div>
@@ -642,7 +643,7 @@ function render() {
   bindTopbar();
   document.querySelectorAll("[data-tab]").forEach((b) =>
     b.onclick = () => { state.tab = b.dataset.tab; render(); });
-  ({ ringkasan: renderSummary, transaksi: renderTxns,
+  ({ ringkasan: renderSummary, transaksi: renderTxns, honor: renderHonor,
      laporan: renderReport, tim: renderTeam }[state.tab])();
 }
 
@@ -678,6 +679,9 @@ function renderSummary() {
         <li>Catat <strong>uang masuk</strong> (dana kegiatan, sponsor, donasi, iuran).</li>
         <li>Setiap belanja, catat <strong>uang keluar</strong> lalu upload
             <strong>foto struk/resi</strong> dan <strong>foto barangnya</strong>.</li>
+        <li>Honor panitia dicatat di menu <strong>Honor</strong>: isi penerima,
+            jabatan, dan nominalnya — bisa banyak nama sekaligus dengan pola
+            nominal per jabatan. Total honornya terhitung otomatis.</li>
         <li>Undang ketua panitia dari menu <strong>Tim</strong> agar bisa memantau.</li>
         <li>Di menu <strong>Laporan</strong>, isi <strong>Pengaturan laporan</strong>
             (kop surat, logo, nama ketua panitia dan kepala sekolah), lalu unduh
@@ -1703,12 +1707,18 @@ function keepSignBlockTogether(clone) {
    sebagai data URL (seperti Word) agar tidak gagal karena CORS
    signed URL, dan ditunggu sampai termuat sebelum ditangkap. */
 async function downloadPdf() {
+  return downloadPdfDoc({
+    html: null, filename: fileBase() + ".pdf",
+    btnId: "dl-pdf", btnLabel: "Unduh PDF",
+  });
+}
+async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
   if (!window.html2pdf) {
     toast("Pembuat PDF belum termuat. Gunakan Cetak / Simpan PDF dari browser.");
     window.print();
     return;
   }
-  const btn = document.getElementById("dl-pdf");
+  const btn = btnId ? document.getElementById(btnId) : null;
   if (btn) { btn.disabled = true; btn.textContent = "Menyiapkan PDF…"; }
   toast("Menyiapkan file PDF…");
   let wrap = null;
@@ -1762,7 +1772,9 @@ async function downloadPdf() {
       #pdf-clone .lampiran img{width:100%;height:auto;display:block;background:#fafafa}
       #pdf-clone .lampiran-missing{border:1px dashed #999;color:#555;padding:28px 10px;text-align:center}
       #pdf-clone .lampiran figcaption{font-size:.88rem;color:#555;margin-top:8px}
-    </style><div id="pdf-clone">${reportHtml((p) => imgs[p] || "")}</div>`;
+    </style><div id="pdf-clone">${typeof html === "function" ? html(imgs)
+      : html != null ? html
+      : reportHtml((p) => imgs[p] || "")}</div>`;
     document.body.appendChild(wrap);
     /* html2canvas menggeser hasil tangkapan mengikuti posisi scroll
        halaman di HP, jadi naik ke paling atas dulu sebelum menangkap
@@ -1785,7 +1797,7 @@ async function downloadPdf() {
     if (!height) throw new Error("Klon laporan kosong");
     await window.html2pdf().set({
       margin: 0,
-      filename: fileBase() + ".pdf",
+      filename,
       image: { type: "jpeg", quality: 0.98 },
       html2canvas: {
         scale: 2, useCORS: true, allowTaint: false,
@@ -1805,7 +1817,7 @@ async function downloadPdf() {
   } finally {
     if (wrap) wrap.remove();
     window.scrollTo(0, prevScrollY);
-    if (btn) { btn.disabled = false; btn.textContent = "Unduh PDF"; }
+    if (btn) { btn.disabled = false; btn.textContent = btnLabel || "Unduh PDF"; }
   }
 }
 
@@ -2170,6 +2182,228 @@ function renderReport() {
   document.getElementById("print").onclick = () => window.print();
 }
 
+/* ---------------- Rincian Honor panitia ----------------
+   Daftar penerima honor per kegiatan: nama, jabatan kepanitiaan,
+   nominal, catatan. Total honor terhitung otomatis. Honor hanya
+   rincian — tidak mengubah transaksi, laporan, maupun saldo. */
+const HONOR_POSITIONS = ["Ketua", "Sekretaris", "Bendahara", "Anggota"];
+function honorTotals(list = state.honors) {
+  return {
+    total: list.reduce((sum, h) => sum + Number(h.amount || 0), 0),
+    count: list.length,
+  };
+}
+
+function renderHonor() {
+  const body = document.getElementById("tab-body");
+  if (!state.honorAvailable) {
+    body.innerHTML = `<div class="card">
+      <h2 style="margin-top:0">Rincian Honor</h2>
+      <p class="muted">Fitur honor belum dipasang di database. Pemilik
+      aplikasi perlu menjalankan <code>supabase/tambah-honor.sql</code>
+      sekali di SQL Editor Supabase (panduan di README), lalu muat ulang
+      halaman ini. Menu lain tetap bisa dipakai seperti biasa.</p>
+    </div>`;
+    return;
+  }
+  const h = honorTotals();
+  body.innerHTML = `
+    <div class="grid">
+      <div class="stat"><div class="label">Total honor</div>
+        <div class="value">${rp(h.total)}</div>
+        <div class="sub">${h.count} penerima</div></div>
+      <div class="stat"><div class="label">Rata-rata per penerima</div>
+        <div class="value">${h.count ? rp(h.total / h.count) : rp(0)}</div>
+        <div class="sub">Dari daftar di bawah</div></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Penerima honor</h2>
+        ${canEdit() ? `<button class="btn narrow" id="honor-add">+ Penerima</button>` : ""}
+      </div>
+      <p class="muted small">Rincian honor panitia kegiatan ini. Daftar ini
+      tidak mengubah transaksi, laporan, maupun saldo kegiatan.</p>
+      ${state.honors.length ? `<table class="honor-list"><thead><tr>
+        <th>No</th><th>Nama</th><th>Jabatan</th><th class="num">Nominal</th>
+        ${canEdit() ? "<th></th>" : ""}</tr></thead><tbody>
+        ${state.honors.map((x, i) => `<tr>
+          <td>${i + 1}</td>
+          <td><strong>${esc(x.name)}</strong>
+            ${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ""}</td>
+          <td>${esc(x.position)}</td>
+          <td class="num">${rp(x.amount)}</td>
+          ${canEdit() ? `<td class="txn-actions">
+            <button class="btn-ghost" data-honor-edit="${x.id}">Ubah</button>
+            <button class="btn-ghost" data-honor-del="${x.id}">Hapus</button></td>` : ""}
+        </tr>`).join("")}
+        <tr class="total"><td colspan="3">Total honor</td>
+          <td class="num">${rp(h.total)}</td>
+          ${canEdit() ? "<td></td>" : ""}</tr>
+        </tbody></table>`
+      : `<p class="muted">Belum ada penerima honor. Tambahkan satu-satu,
+         atau pakai isi cepat di bawah untuk banyak nama sekaligus.</p>`}
+      ${canEdit() ? "" : `<p class="muted small">Anda masuk sebagai Ketua:
+        daftar honor hanya bisa diubah bendahara.</p>`}
+    </div>
+    ${canEdit() ? `<div class="card">
+      <h2 style="margin-top:0">Isi cepat</h2>
+      <h3>Tambah banyak nama sekaligus</h3>
+      <p class="muted">Tulis satu nama per baris, pilih jabatan dan nominal
+      bawaannya, lalu tambahkan. Nominal per orang bisa diubah lagi sesudahnya.</p>
+      <form id="honor-bulk">
+        <label>Nama penerima (satu per baris)</label>
+        <textarea name="names" rows="5" required
+          placeholder="Nama pertama&#10;Nama kedua&#10;Nama ketiga"></textarea>
+        <div class="row">
+          <div><label>Jabatan</label>
+            <input name="position" list="honor-positions" value="Anggota" required></div>
+          <div><label>Nominal per orang (Rp)</label>
+            <input name="amount" type="number" min="0" step="1" required
+              placeholder="Contoh: 110000"></div>
+        </div>
+        <datalist id="honor-positions">
+          ${HONOR_POSITIONS.map((p) => `<option value="${p}">`).join("")}
+        </datalist>
+        <div style="height:12px"></div>
+        <button class="btn" id="honor-bulk-btn">Tambahkan semua</button>
+      </form>
+      <h3>Pola nominal per jabatan</h3>
+      <p class="muted">Isi nominal untuk jabatan yang mau disamakan, lalu
+      terapkan ke penerima yang jabatannya cocok. Kosongkan jabatan yang
+      tidak mau diubah.</p>
+      <form id="honor-pattern">
+        <div class="row">
+          ${HONOR_POSITIONS.map((p) => `<div><label>${p} (Rp)</label>
+            <input name="pos_${p}" type="number" min="0" step="1"
+              placeholder="Kosong = lewati"></div>`).join("")}
+        </div>
+        <div style="height:12px"></div>
+        <button class="btn-soft" id="honor-pattern-btn">Terapkan pola ke daftar</button>
+      </form>
+    </div>` : ""}`;
+
+  const addBtn = document.getElementById("honor-add");
+  if (addBtn) addBtn.onclick = () => honorDialog(null);
+  document.querySelectorAll("[data-honor-edit]").forEach((b) => b.onclick = () =>
+    honorDialog(state.honors.find((x) => x.id === b.dataset.honorEdit)));
+  document.querySelectorAll("[data-honor-del]").forEach((b) => b.onclick = async () => {
+    const x = state.honors.find((y) => y.id === b.dataset.honorDel);
+    if (!confirm(`Hapus penerima honor "${x.name}" ${rp(x.amount)}?`)) return;
+    const { error } = await sb.from("kegiatan_honor").delete().eq("id", x.id);
+    if (error) return fail(error);
+    toast("Penerima honor dihapus.");
+    await loadEvent(state.event.id); render();
+  });
+  const bulk = document.getElementById("honor-bulk");
+  if (bulk) bulk.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const names = String(f.get("names") || "").split("\n")
+      .map((n) => n.trim()).filter(Boolean);
+    if (!names.length) return toast("Tulis dulu nama penerimanya.");
+    const btn = document.getElementById("honor-bulk-btn");
+    btn.disabled = true; btn.textContent = "Menambahkan…";
+    const base = state.honors.reduce((m, x) => Math.max(m, x.sort_order || 0), 0);
+    const rows = names.map((name, i) => ({
+      event_id: state.event.id, name,
+      position: String(f.get("position") || "Anggota").trim() || "Anggota",
+      amount: Number(f.get("amount")) || 0,
+      sort_order: base + i + 1, created_by: state.user.id,
+    }));
+    const { error } = await sb.from("kegiatan_honor").insert(rows);
+    if (error) { fail(error); btn.disabled = false; btn.textContent = "Tambahkan semua"; return; }
+    toast(`${names.length} penerima honor ditambahkan.`);
+    await loadEvent(state.event.id); render();
+  };
+  const pattern = document.getElementById("honor-pattern");
+  if (pattern) pattern.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const btn = document.getElementById("honor-pattern-btn");
+    btn.disabled = true; btn.textContent = "Menerapkan…";
+    let changed = 0;
+    try {
+      for (const pos of HONOR_POSITIONS) {
+        const raw = f.get("pos_" + pos);
+        if (raw === "" || raw == null) continue;
+        const amount = Number(raw) || 0;
+        const targets = state.honors.filter((x) =>
+          x.position.trim().toLowerCase() === pos.toLowerCase()
+          && Number(x.amount) !== amount);
+        for (const x of targets) {
+          const { error } = await sb.from("kegiatan_honor")
+            .update({ amount, updated_at: new Date().toISOString() }).eq("id", x.id);
+          if (error) throw error;
+          changed++;
+        }
+      }
+      toast(changed ? `Pola diterapkan ke ${changed} penerima.`
+        : "Tidak ada penerima yang berubah.");
+      await loadEvent(state.event.id); render();
+    } catch (e) {
+      fail(e);
+      btn.disabled = false; btn.textContent = "Terapkan pola ke daftar";
+    }
+  };
+}
+
+function honorDialog(item) {
+  const dlg = document.getElementById("dlg");
+  dlg.innerHTML = `
+    <h2 style="margin-top:0">${item ? "Ubah" : "Tambah"} penerima honor</h2>
+    <form id="honor-form">
+      <label>Nama penerima</label>
+      <input name="name" required value="${esc(item?.name || "")}"
+        placeholder="Nama lengkap">
+      <div class="row">
+        <div><label>Jabatan kepanitiaan</label>
+          <input name="position" list="honor-positions-dialog" required
+            value="${esc(item?.position || "Anggota")}"></div>
+        <div><label>Nominal (Rp)</label>
+          <input name="amount" type="number" min="0" step="1" required
+            value="${item ? Number(item.amount) : ""}" placeholder="Contoh: 150000"></div>
+      </div>
+      <datalist id="honor-positions-dialog">
+        ${HONOR_POSITIONS.map((p) => `<option value="${p}">`).join("")}
+      </datalist>
+      <label>Catatan (boleh kosong)</label>
+      <input name="note" value="${esc(item?.note || "")}"
+        placeholder="Contoh: termasuk transport">
+      <div class="row" style="margin-top:14px">
+        <button type="button" class="btn-soft" id="honor-cancel">Batal</button>
+        <button class="btn" id="honor-save">Simpan</button>
+      </div>
+    </form>`;
+  dlg.showModal();
+  document.getElementById("honor-cancel").onclick = () => dlg.close();
+  document.getElementById("honor-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const btn = document.getElementById("honor-save");
+    btn.disabled = true; btn.textContent = "Menyimpan…";
+    const payload = {
+      event_id: state.event.id,
+      name: String(f.get("name") || "").trim(),
+      position: String(f.get("position") || "Anggota").trim() || "Anggota",
+      amount: Number(f.get("amount")) || 0,
+      note: String(f.get("note") || "").trim(),
+      updated_at: new Date().toISOString(),
+    };
+    const query = item
+      ? sb.from("kegiatan_honor").update(payload).eq("id", item.id)
+      : sb.from("kegiatan_honor").insert({
+          ...payload, created_by: state.user.id,
+          sort_order: state.honors.reduce(
+            (m, x) => Math.max(m, x.sort_order || 0), 0) + 1 });
+    const { error } = await query;
+    if (error) { fail(error); btn.disabled = false; btn.textContent = "Simpan"; return; }
+    dlg.close();
+    toast("Penerima honor tersimpan.");
+    await loadEvent(state.event.id); render();
+  };
+}
+
+
 /* ---------------- Tim, undangan, jejak ---------------- */
 async function sha256Hex(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -2378,6 +2612,20 @@ async function loadEvent(eventId) {
   state.members = members.data;
   state.invites = invites.data;
   state.audit = audit.data;
+  // Rincian honor; bila SQL honor belum dijalankan, menu Honor
+  // menampilkan petunjuk pemasangannya, aplikasi tetap jalan.
+  try {
+    const honor = await sb.from("kegiatan_honor").select("*")
+      .eq("event_id", eventId)
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (honor.error) throw honor.error;
+    state.honorAvailable = true;
+    state.honors = honor.data || [];
+  } catch {
+    state.honorAvailable = false;
+    state.honors = [];
+  }
   const mine = state.memberships.find((m) => m.event_id === eventId);
   state.role = mine ? mine.role : null;
   // Status bot WhatsApp; bila SQL bot belum dijalankan, kartu di

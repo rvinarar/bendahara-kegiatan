@@ -82,6 +82,19 @@ create table if not exists public.kegiatan_invites (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.kegiatan_honor (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null references public.kegiatan_events(id) on delete cascade,
+  name text not null,
+  position text not null default 'Anggota',
+  amount numeric(16,2) not null default 0 check (amount >= 0),
+  note text not null default '',
+  sort_order integer not null default 0,
+  created_by uuid references auth.users(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.kegiatan_audit_log (
   id bigint generated always as identity primary key,
   event_id uuid not null references public.kegiatan_events(id) on delete cascade,
@@ -111,6 +124,8 @@ alter table public.kegiatan_transactions add column if not exists unit_price num
 create index if not exists idx_kegiatan_members_user on public.kegiatan_members(user_id);
 create index if not exists idx_kegiatan_txn_event on public.kegiatan_transactions(event_id, txn_date);
 create index if not exists idx_kegiatan_audit_event on public.kegiatan_audit_log(event_id, created_at desc);
+create index if not exists idx_kegiatan_honor_event
+  on public.kegiatan_honor(event_id, sort_order, created_at);
 
 -- ---------- Fungsi pembantu (security definer agar RLS tidak rekursif) ----------
 create or replace function public.kegiatan_is_member(ev uuid)
@@ -147,6 +162,7 @@ alter table public.kegiatan_members enable row level security;
 alter table public.kegiatan_transactions enable row level security;
 alter table public.kegiatan_invites enable row level security;
 alter table public.kegiatan_audit_log enable row level security;
+alter table public.kegiatan_honor enable row level security;
 
 -- ---------- Kebijakan RLS ----------
 drop policy if exists kegiatan_events_select on public.kegiatan_events;
@@ -201,6 +217,20 @@ drop policy if exists kegiatan_audit_select on public.kegiatan_audit_log;
 create policy kegiatan_audit_select on public.kegiatan_audit_log for select to authenticated
   using (public.kegiatan_is_member(event_id));
 -- Insert audit hanya lewat trigger/RPC (security definer).
+
+drop policy if exists kegiatan_honor_select on public.kegiatan_honor;
+create policy kegiatan_honor_select on public.kegiatan_honor for select to authenticated
+  using (public.kegiatan_is_member(event_id));
+drop policy if exists kegiatan_honor_insert on public.kegiatan_honor;
+create policy kegiatan_honor_insert on public.kegiatan_honor for insert to authenticated
+  with check (public.kegiatan_can_edit(event_id));
+drop policy if exists kegiatan_honor_update on public.kegiatan_honor;
+create policy kegiatan_honor_update on public.kegiatan_honor for update to authenticated
+  using (public.kegiatan_can_edit(event_id))
+  with check (public.kegiatan_can_edit(event_id));
+drop policy if exists kegiatan_honor_delete on public.kegiatan_honor;
+create policy kegiatan_honor_delete on public.kegiatan_honor for delete to authenticated
+  using (public.kegiatan_can_edit(event_id));
 
 -- ---------- Jejak perubahan otomatis ----------
 create or replace function public.kegiatan_log_audit()
@@ -322,6 +352,7 @@ grant select, insert, update, delete on public.kegiatan_members to authenticated
 grant select, insert, update, delete on public.kegiatan_transactions to authenticated;
 grant select, insert, update, delete on public.kegiatan_invites to authenticated;
 grant select, insert, update, delete on public.kegiatan_audit_log to authenticated;
+grant select, insert, update, delete on public.kegiatan_honor to authenticated;
 
 revoke all on function public.kegiatan_create_event(text,text,text) from public, anon;
 revoke all on function public.kegiatan_redeem_invite(text,text) from public, anon;
