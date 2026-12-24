@@ -1651,21 +1651,39 @@ async function downloadWord() {
   }
 }
 
+/* Pemecahan halaman PDF diatur MANUAL di klon sebelum ditangkap.
+   Pemutus halaman bawaan html2pdf menyisipkan pengganjalnya sendiri
+   SETELAH tinggi tangkapan diukur, sehingga isi bergeser melewati
+   tinggi canvas dan bagian akhir (lampiran foto) terpotong hilang,
+   sementara blok TTD terdorong sendirian ke halaman berikutnya.
+   Klon selebar 794px dipetakan ke A4 (210x297mm), jadi satu halaman
+   setinggi 794*297/210 px di klon. */
+const PDF_PAGE_H = 794 * 297 / 210;
+/* Tinggi pengganjal agar elemen yang mulai di `top` pindah tepat ke
+   awal halaman berikutnya; 0 bila sudah di awal halaman. */
+const pdfPageSpacer = (top, pageH = PDF_PAGE_H) => {
+  const rest = ((top % pageH) + pageH) % pageH;
+  return rest <= 2 ? 0 : pageH - rest;
+};
+const pdfInsertSpacer = (beforeEl, height) => {
+  if (!beforeEl || height <= 0) return;
+  const spacer = document.createElement("div");
+  spacer.className = "pdf-page-spacer";
+  spacer.style.height = height + "px";
+  beforeEl.parentNode.insertBefore(spacer, beforeEl);
+};
+
 /* Jaga blok tanda tangan (kota+tanggal, Ketua, Bendahara, Mengetahui,
-   Kepala Satuan + nama) tidak terputus antarhalaman PDF dan tidak ada
-   nama yang sendirian di halaman berikutnya. Klon selebar 794px dipetakan
-   ke A4 (210x297mm), jadi satu halaman setinggi 794*297/210 px di klon.
-   Bila blok melewati batas halaman: ruang tanda tangan dipadatkan dulu
-   secukupnya (kasus umum: hanya nama kepala sekolah yang tumpah sedikit)
-   agar blok tetap muat di halaman yang sama; bila tetap tidak muat,
-   sisipkan pengganjal setinggi sisa halaman agar seluruh blok pindah
-   utuh ke halaman berikutnya. Lampiran sesudahnya tetap halaman baru
-   lewat .page-break. pagebreak avoid ".sign-block" jadi pengaman kedua
-   bila pemutus halaman lain menggeser posisi blok. */
+   Kepala Satuan + nama) tidak terputus antarhalaman PDF dan tidak
+   sendirian sehalaman bila masih bisa dimuatkan. Bila blok melewati
+   batas halaman: ruang tanda tangan dan jarak antarbarisnya
+   dipadatkan dulu secukupnya agar blok tetap muat di halaman yang
+   sama; bila tetap tidak muat, sisipkan pengganjal setinggi sisa
+   halaman agar seluruh blok pindah utuh ke halaman berikutnya. */
 function keepSignBlockTogether(clone) {
   const block = clone.querySelector(".sign-block");
   if (!block) return;
-  const pageH = 794 * 297 / 210;
+  const pageH = PDF_PAGE_H;
   const measure = () => {
     const c = clone.getBoundingClientRect();
     const b = block.getBoundingClientRect();
@@ -1676,27 +1694,52 @@ function keepSignBlockTogether(clone) {
   const boundaryAfter = (top) => Math.ceil((top + 1) / pageH) * pageH;
   let boundary = boundaryAfter(m.top);
   if (m.bottom <= boundary) return; /* sudah utuh di satu halaman */
-  /* Padatkan ruang TTD (72px -> min 38px) bila tumpahnya sedikit. */
-  const spaces = [...block.querySelectorAll(".space")];
+  /* Padatkan: ruang TTD 72px -> min 24px, lalu jarak antarbaris blok. */
   let need = m.bottom - boundary + 6;
-  const reducible = spaces.reduce(
-    (sum, el) => sum + Math.max(0, el.offsetHeight - 38), 0);
-  if (need <= reducible) {
-    for (const el of spaces) {
-      if (need <= 0) break;
-      const cut = Math.min(need, Math.max(0, el.offsetHeight - 38));
-      el.style.height = (el.offsetHeight - cut) + "px";
-      need -= cut;
+  const spaces = [...block.querySelectorAll(".space")];
+  spaces.forEach((el, i) => {
+    if (need <= 0) return;
+    const share = Math.ceil(need / (spaces.length - i));
+    const cut = Math.min(share, Math.max(0, el.offsetHeight - 24));
+    if (cut > 0) { el.style.height = (el.offsetHeight - cut) + "px"; need -= cut; }
+  });
+  if (need > 0) {
+    const principal = block.querySelector(".sign-principal");
+    const sign = block.querySelector(".sign");
+    const cuts = [
+      [principal, "marginTop", 8], [block, "marginTop", 10], [sign, "marginTop", 2],
+    ];
+    for (const [el, prop, min] of cuts) {
+      if (!el || need <= 0) break;
+      const cur = parseFloat(getComputedStyle(el)[prop]) || 0;
+      const cut = Math.min(need, Math.max(0, cur - min));
+      if (cut > 0) { el.style[prop] = (cur - cut) + "px"; need -= cut; }
     }
-    m = measure();
-    boundary = boundaryAfter(m.top);
-    if (m.bottom <= boundary) return;
   }
+  m = measure();
+  boundary = boundaryAfter(m.top);
+  if (m.bottom <= boundary) return; /* muat setelah dipadatkan */
   /* Tidak muat: ganjal sisa halaman, blok mulai utuh di halaman baru. */
-  const spacer = document.createElement("div");
-  spacer.className = "sign-page-spacer";
-  spacer.style.height = Math.max(0, boundary - m.top + 2) + "px";
-  block.parentNode.insertBefore(spacer, block);
+  pdfInsertSpacer(block, boundary - m.top + 2);
+}
+
+/* Lampiran foto selalu mulai di halaman baru sesudah blok TTD, dan
+   tiap foto tidak terpotong batas halaman. Pengganjal disisipkan
+   sebelum tangkapan dan tinggi klon diukur sesudahnya, jadi tidak
+   ada isi yang bergeser keluar canvas. */
+function paginatePdfClone(clone) {
+  keepSignBlockTogether(clone);
+  const relTop = (el) =>
+    el.getBoundingClientRect().top - clone.getBoundingClientRect().top;
+  const breakEl = clone.querySelector(".page-break");
+  if (breakEl) pdfInsertSpacer(breakEl, pdfPageSpacer(relTop(breakEl)));
+  for (const fig of clone.querySelectorAll("figure.lampiran")) {
+    const top = relTop(fig);
+    const height = fig.getBoundingClientRect().height;
+    const boundary = Math.ceil((top + 1) / PDF_PAGE_H) * PDF_PAGE_H;
+    if (height < PDF_PAGE_H && top + height > boundary)
+      pdfInsertSpacer(fig, pdfPageSpacer(top));
+  }
 }
 
 /* PDF dibuat dari klon laporan khusus selebar A4 (794px) yang ditaruh
@@ -1731,18 +1774,18 @@ async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
     wrap.innerHTML = `<style>
       #pdf-clone-wrap{position:absolute;top:0;left:0;width:794px;z-index:9998;
         background:#fff;overflow:hidden;margin:0;padding:0}
-      #pdf-clone{width:794px;padding:40px 45px;background:#fff;color:#111;
+      #pdf-clone{width:794px;padding:32px 45px;background:#fff;color:#111;
         border:0;border-radius:0;box-shadow:none;margin:0;
         font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
         font-size:14px;line-height:1.45}
       #pdf-clone *{box-sizing:border-box;color:#111}
       #pdf-clone h2{text-align:center;margin:.2em 0}
-      #pdf-clone h3{margin:1em 0 .4em}
+      #pdf-clone h3{margin:.8em 0 .35em}
       #pdf-clone .sub{text-align:center;color:#555;margin-bottom:18px}
       #pdf-clone .muted{color:#555}
       #pdf-clone .small{font-size:.88rem}
       #pdf-clone .kop{display:flex;align-items:center;gap:16px;
-        border-bottom:3px double #333;padding-bottom:10px;margin-bottom:18px}
+        border-bottom:3px double #333;padding-bottom:8px;margin-bottom:12px}
       #pdf-clone .kop-logo{width:84px;height:84px;object-fit:contain;flex:0 0 auto}
       #pdf-clone .kop-spacer{width:84px;flex:0 0 auto}
       #pdf-clone .kop-text{flex:1;text-align:center}
@@ -1753,7 +1796,7 @@ async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
       #pdf-clone .report-title{font-size:1.15rem}
       #pdf-clone .report-subtitle{text-align:center;font-weight:700}
       #pdf-clone table{width:100%;border-collapse:collapse;font-size:.95rem}
-      #pdf-clone th,#pdf-clone td{padding:9px 8px;text-align:left;vertical-align:top}
+      #pdf-clone th,#pdf-clone td{padding:7px 8px;text-align:left;vertical-align:top}
       #pdf-clone .report-table th,#pdf-clone .report-table td{border:1px solid #999}
       #pdf-clone .report-table th{background:#eee;font-weight:600}
       #pdf-clone td.num,#pdf-clone th.num{text-align:right;white-space:nowrap}
@@ -1769,7 +1812,7 @@ async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
       #pdf-clone .lampiran-grid{display:block}
       #pdf-clone figure.lampiran{display:inline-block;width:48%;vertical-align:top;
         margin:0 1% 16px 0;border:1px solid #bbb;border-radius:12px;padding:12px}
-      #pdf-clone .lampiran img{width:100%;height:auto;display:block;background:#fafafa}
+      #pdf-clone .lampiran img{width:100%;height:auto;max-height:430px;object-fit:contain;display:block;background:#fafafa}
       #pdf-clone .lampiran-missing{border:1px dashed #999;color:#555;padding:28px 10px;text-align:center}
       #pdf-clone .lampiran figcaption{font-size:.88rem;color:#555;margin-top:8px}
     </style><div id="pdf-clone">${typeof html === "function" ? html(imgs)
@@ -1792,7 +1835,7 @@ async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
           })));
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    keepSignBlockTogether(clone);
+    paginatePdfClone(clone);
     const height = Math.ceil(clone.getBoundingClientRect().height);
     if (!height) throw new Error("Klon laporan kosong");
     await window.html2pdf().set({
@@ -1806,8 +1849,10 @@ async function downloadPdfDoc({ html, filename, btnId, btnLabel }) {
         width: 794, height, windowWidth: 794,
       },
       jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-      pagebreak: { mode: ["css", "legacy"], before: ".page-break",
-        avoid: ["tr", "h3", ".sign-block", "figure.lampiran"] },
+      /* Pemecahan halaman sudah diatur manual oleh paginatePdfClone;
+         pemutus bawaan html2pdf dimatikan agar pengganjalnya tidak
+         menggeser lampiran keluar tinggi tangkapan. */
+      pagebreak: { mode: [] },
     }).from(clone).save();
     toast("File PDF diunduh." + photoFailNote(failures));
   } catch (e) {
