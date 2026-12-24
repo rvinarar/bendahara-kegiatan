@@ -9,4 +9,8 @@
 window.APP_CONFIG = {
   SUPABASE_URL: "https://gjharwrsrmlekpzmtthf.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_gxLB1LlqcrWaITHvmgGHsA_l_nDK5Xv",
+  // Nomor WhatsApp bot bendahara (format internasional tanpa "+",
+  // contoh "6281234567890"). Kosongkan bila bot belum dipasang;
+  // petunjuk hubung di menu Tim tetap tampil secara umum.
+  WA_BOT_NUMBER: "",
 };

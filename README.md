@@ -54,6 +54,14 @@ bisa melihat.
   untuk mengunduh ulang. Tabel transaksi tampil sebagai kartu di HP
   agar tidak melebar keluar layar.
 - **Ekspor CSV**, pencarian/filter transaksi, jejak perubahan otomatis.
+- **Bot WhatsApp (opsional)** — bendahara mencatat lewat chat WA resmi
+  (Meta Cloud API): foto struk ber-caption `keluar 177rb Konsumsi rapat`,
+  album 2 foto struk + barang, foto barang menyusul ber-caption `barang`,
+  `masuk 5jt ...`, `saldo`, `kegiatan`, `pakai <nomor>`, `batal`.
+  Nomor WA dihubungkan sekali dengan kode dari menu **Tim > Bot WhatsApp**;
+  nomor yang belum terhubung tidak bisa menulis data. Pesan masuk gratis,
+  balasan bot 1.000 pertama/bulan gratis per nomor (skala panitia praktis
+  gratis). Panduan pasang di bawah.
 
 ## Cara memasang (pemilik aplikasi)
 
@@ -80,6 +88,62 @@ bisa melihat.
    Authentication → URL Configuration → Redirect URLs, agar tautan konfirmasi
    email pendaftaran mengarah ke aplikasi yang benar.
 
+## Memasang bot WhatsApp (opsional, pemilik aplikasi)
+
+Bot memakai **WhatsApp Cloud API resmi Meta** dan berjalan sebagai
+Supabase Edge Function [`supabase/functions/wa-bot/index.ts`](supabase/functions/wa-bot/index.ts)
+di proyek Supabase yang sama. Urutannya:
+
+1. **Jalankan SQL bot**: Dashboard Supabase → SQL Editor → New query →
+   tempel seluruh [`supabase/tambah-bot-wa.sql`](supabase/tambah-bot-wa.sql)
+   → Run (sekali saja, aman diulang).
+2. **Buat aplikasi Meta**: buka [Meta for Developers](https://developers.facebook.com/apps)
+   → Create App → tipe **Business** → beri nama, mis. "Bendahara Kegiatan".
+   Di dalam aplikasi, tambahkan produk **WhatsApp** (Set up).
+3. **Nomor uji gratis untuk percobaan**: menu WhatsApp → API Setup sudah
+   menyediakan nomor uji Meta dan token sementara 24 jam. Tambahkan nomor
+   WA-mu sendiri sebagai penerima uji (Add phone number, verifikasi kode),
+   catat **Phone Number ID** dan **Temporary access token**-nya.
+4. **Pasang Edge Function**: Dashboard Supabase → Edge Functions →
+   Deploy a new function → nama persis `wa-bot` → tempel seluruh isi
+   `supabase/functions/wa-bot/index.ts` → Deploy. (Alternatif CLI:
+   `supabase functions deploy wa-bot --no-verify-jwt`.)
+   **Matikan "Verify JWT"** untuk function ini — webhook Meta tidak
+   membawa JWT Supabase; keamanan dijaga tanda tangan Meta + kode hubung.
+5. **Isi secrets**: Edge Functions → wa-bot → Secrets, tambahkan:
+   - `WA_VERIFY_TOKEN` — kata sandi buatanmu sendiri, mis. rangkaian acak
+     panjang (dipakai lagi di langkah 6, harus sama persis).
+   - `WA_ACCESS_TOKEN` — token dari langkah 3 (nanti diganti token permanen).
+   - `WA_PHONE_NUMBER_ID` — Phone Number ID dari langkah 3.
+   - `WA_APP_SECRET` — App settings → Basic → App Secret aplikasi Meta.
+   `SUPABASE_URL` dan `SUPABASE_SERVICE_ROLE_KEY` otomatis tersedia di
+   Edge Function; **jangan** menaruh service role key di repo/frontend.
+6. **Daftarkan webhook**: di Meta, WhatsApp → Configuration → Webhook →
+   Edit: Callback URL =
+   `https://<project-ref>.supabase.co/functions/v1/wa-bot`
+   (project-ref sama dengan alamat Supabase di `config.js`),
+   Verify token = nilai `WA_VERIFY_TOKEN` tadi → Verify and save.
+   Lalu Webhook fields → Subscribe field **`messages`**.
+7. **Uji**: di aplikasi web buka menu **Tim > Bot WhatsApp > Buat kode
+   hubung**, kirim `hubung <kode>` dari WA-mu ke nomor uji bot. Setelah
+   dibalas "Terhubung!", coba `keluar 177rb Konsumsi rapat`, kirim foto
+   struk ber-caption pengeluaran, album 2 foto, lalu `saldo`.
+8. **Produksi (nomor asli)**: di Meta, WhatsApp → API Setup → Add phone
+   number: daftarkan nomor khusus bot (belum terpakai di WhatsApp biasa/
+   Business app), selesaikan **verifikasi bisnis** (Business verification)
+   agar batas kirim naik, buat **token permanen** lewat System User
+   (Business settings → System users → Generate token, izin
+   `whatsapp_business_messaging`), lalu perbarui secrets
+   `WA_ACCESS_TOKEN` + `WA_PHONE_NUMBER_ID` dengan nomor asli.
+   Terakhir isi `WA_BOT_NUMBER` di `config.js` (format `628...` tanpa `+`)
+   agar tombol "Buka WhatsApp" muncul di menu Tim.
+
+Catatan biaya: pesan masuk dari bendahara **gratis**; balasan bot
+**1.000 pesan pertama tiap bulan gratis** per nomor, selebihnya sekitar
+Rp357/balasan (tarif Indonesia). Tanpa perantara berbayar, skala panitia
+sekolah praktis Rp0. Jangan memakai bot WA tidak resmi (scan QR WA Web):
+melanggar ketentuan WhatsApp dan nomor bisa diblokir permanen.
+
 ## Catatan keamanan & kuota
 
 - Kunci yang ada di `config.js` adalah **publishable/anon key** yang memang
@@ -87,7 +151,9 @@ bisa melihat.
   dan kebijakan bucket foto. **Jangan pernah** menaruh `service_role`/secret
   key di repositori ini.
 - Kode undangan hanya disimpan sebagai hash SHA-256 dan hanya tampil sekali
-  saat dibuat.
+  saat dibuat. Kode hubung bot WhatsApp juga begitu (berlaku 15 menit);
+  tabel `wa_*` hanya bisa diakses service role di Edge Function, aplikasi
+  web hanya lewat RPC yang memeriksa peran bendahara.
 - Paket gratis Supabase: database 500 MB dan penyimpanan foto 1 GB, cukup
   untuk ribuan transaksi dan foto struk yang sudah diperkecil. Proyek gratis
   bisa dijeda bila seminggu tanpa aktivitas; data tidak hilang dan bisa

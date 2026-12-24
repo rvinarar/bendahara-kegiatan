@@ -349,6 +349,7 @@ const logoKey = (ev) => (ev && ev.logo_path) || DEFAULT_LOGO_KEY;
 const state = {
   user: null, profile: null, memberships: [], event: null, role: null,
   txns: [], members: [], invites: [], audit: [], photoUrls: {}, logoUrl: "",
+  waLink: null, waAvailable: true,
   tab: "ringkasan", authMode: "masuk", busy: false,
   filterType: "semua", filterText: "",
 };
@@ -2213,6 +2214,35 @@ function renderTeam() {
         </tbody></table>` : ""}` : ""}
     </div>
     ${canEdit() ? `<div class="card">
+      <h2 style="margin-top:0">Bot WhatsApp</h2>
+      <p class="muted">Catat pengeluaran cukup lewat chat WhatsApp: kirim foto
+      struk dengan caption <code>keluar 177rb Konsumsi rapat</code> (album
+      2 foto struk + barang juga bisa), atau teks
+      <code>masuk 5jt Dari bendahara sekolah</code>. Catatan dan fotonya
+      langsung masuk ke kegiatan ini dan tampil di laporan.</p>
+      ${!state.waAvailable ? `<p class="muted">Bot belum dipasang di database.
+        Pemilik aplikasi perlu menjalankan
+        <code>supabase/tambah-bot-wa.sql</code> dan memasang Edge Function
+        <code>wa-bot</code> (panduan di README).</p>`
+      : state.waLink ? `<p>Nomor terhubung: <strong>+${esc(state.waLink.phone)}</strong>
+        ${state.waLink.event_name
+          ? `· kegiatan aktif bot: <strong>${esc(state.waLink.event_name)}</strong>` : ""}
+        </p>
+        <p class="muted">Ganti kegiatan aktif lewat WA dengan perintah
+        <code>kegiatan</code> lalu <code>pakai &lt;nomor&gt;</code>, atau buat
+        kode hubung baru di kegiatan lain.</p>
+        <div class="row">
+          <button class="btn narrow" id="wa-code-btn">Buat kode hubung baru</button>
+          <button class="btn-ghost" id="wa-unlink-btn">Putuskan hubungan</button>
+        </div>
+        <div id="wa-code-result"></div>`
+      : `<p class="muted">Nomor WA-mu belum terhubung. Buat kode hubung
+        (berlaku 15 menit, sekali pakai), lalu kirim kode itu ke nomor bot
+        dari WhatsApp-mu.</p>
+        <button class="btn narrow" id="wa-code-btn">Buat kode hubung</button>
+        <div id="wa-code-result"></div>`}
+    </div>` : ""}
+    ${canEdit() ? `<div class="card">
       <h2 style="margin-top:0">Pengaturan kegiatan</h2>
       <form id="event-form">
         <label>Nama kegiatan</label>
@@ -2284,6 +2314,36 @@ function renderTeam() {
       <code>${code}</code><br>Kirim kode ini ke orangnya. Kode hanya tampil sekali ini,
       berlaku 7 hari dan sekali pakai.</div>`;
   };
+  const waCodeBtn = document.getElementById("wa-code-btn");
+  if (waCodeBtn) waCodeBtn.onclick = async () => {
+    waCodeBtn.disabled = true;
+    const { data: code, error } = await sb.rpc("wa_create_link_code",
+      { p_event: state.event.id });
+    waCodeBtn.disabled = false;
+    if (error) return fail(error);
+    const botNumber = String(cfg.WA_BOT_NUMBER || "").replace(/\D/g, "");
+    const box = document.getElementById("wa-code-result");
+    if (box) box.innerHTML = `<div class="okbox">Kode hubung:
+      <code>${esc(code)}</code><br>
+      ${botNumber
+        ? `Kirim ke bot WhatsApp <strong>+${esc(botNumber)}</strong> pesan:
+           <code>hubung ${esc(code)}</code><br>
+           <a href="https://wa.me/${botNumber}?text=${encodeURIComponent("hubung " + code)}"
+             target="_blank" rel="noopener">Buka WhatsApp &amp; kirim sekarang</a>`
+        : `Kirim ke nomor bot WhatsApp sekolah pesan:
+           <code>hubung ${esc(code)}</code>`}
+      <br>Kode hanya tampil sekali ini, berlaku 15 menit dan sekali pakai.
+      Setelah terhubung, muat ulang halaman ini untuk melihat statusnya.</div>`;
+  };
+  const waUnlinkBtn = document.getElementById("wa-unlink-btn");
+  if (waUnlinkBtn) waUnlinkBtn.onclick = async () => {
+    if (!confirm("Putuskan hubungan nomor WhatsApp dari akunmu? " +
+      "Bot tidak akan bisa mencatat lagi sampai dihubungkan ulang.")) return;
+    const { error } = await sb.rpc("wa_unlink");
+    if (error) return fail(error);
+    toast("Hubungan WhatsApp diputuskan.");
+    await loadEvent(state.event.id); render();
+  };
   const eventForm = document.getElementById("event-form");
   if (eventForm) eventForm.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -2320,6 +2380,17 @@ async function loadEvent(eventId) {
   state.audit = audit.data;
   const mine = state.memberships.find((m) => m.event_id === eventId);
   state.role = mine ? mine.role : null;
+  // Status bot WhatsApp; bila SQL bot belum dijalankan, kartu di
+  // menu Tim menampilkan petunjuk pemasangannya, aplikasi tetap jalan.
+  try {
+    const wa = await sb.rpc("wa_my_link_status");
+    if (wa.error) throw wa.error;
+    state.waAvailable = true;
+    state.waLink = (wa.data && wa.data[0]) || null;
+  } catch {
+    state.waAvailable = false;
+    state.waLink = null;
+  }
   await refreshPhotoUrls();
 }
 
